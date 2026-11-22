@@ -13,14 +13,18 @@ import { publishedFlows, readWorkspace, saveExecutor, useWorkspace, writeWorkspa
 import { BatchCreateDialog, CostDialog, ProjectEditDialog, ResourceDialogs } from "./project-dialogs";
 import { ProjectOtherBatches } from './project-other-batches';
 import { ProjectExecutors } from './project-executors';
+import { readPmcBridge, pmcReturnUrl } from "../data/pmc-bridge";
 import { hasBlockingBatchIssues } from '../data/batch-common';
 
 export function ProjectDetailPage() {
   const params = { id: useSearchParams().get("id") ?? "234" }; const router = useRouter(); const workspace = useWorkspace(); const projectId = Number(params.id);
   const query = useSearchParams();
+  const bridge = readPmcBridge(query);
+  const bridgeRequest = bridge?.requestId;
   const activeTab = ['executors', 'others'].includes(query.get('tab') ?? '') ? query.get('tab')! : 'batches';
   const project = workspace.projects.find(row => row.id === projectId);
   const [editOpen, setEditOpen] = useState(false); const [executorOpen, setExecutorOpen] = useState(false);
+  useEffect(() => { if (bridgeRequest) queueMicrotask(() => setExecutorOpen(true)); }, [bridgeRequest]);
   const [keyword, setKeyword] = useState(""); const [createdAt, setCreatedAt] = useState("所有时间"); const [workflow, setWorkflow] = useState<string>();
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]); const [batchOpen, setBatchOpen] = useState(false); const [cloneSource, setCloneSource] = useState<BatchRow>();
   const [resourceOpen, setResourceOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [costOpen, setCostOpen] = useState(false); const [costBatch, setCostBatch] = useState<BatchRow>();
@@ -54,6 +58,7 @@ export function ProjectDetailPage() {
   const totalCost = workspace.batches.filter(row => row.projectId === projectId).reduce((sum, row) => sum + (Number(row.cost.replace(/[^0-9.-]/g, "")) || 0), 0);
   return <div className="hawk-project-detail" style={{ padding: 20 }}>{holder}
     <Breadcrumb style={{ marginBottom: 8 }} items={[{ title: <a onClick={() => router.push("/hawk/project")}>项目管理</a> }, { title: "项目详情" }]} />
+    {bridge && <Card size="small" style={{ marginBottom: 16 }}><Space wrap><Typography.Text>来自项目中枢 · 创建执行器后可回传关联批次与状态。只添加一条工作流即可创建单批次执行器。</Typography.Text><Button onClick={() => window.location.assign(pmcReturnUrl(bridge, { status: 'cancelled' }))}>取消并返回编排</Button></Space></Card>}
     <Typography.Title level={4} style={{ margin: "0 0 24px", fontSize: 20, lineHeight: "32px" }}>项目详情</Typography.Title>
     <Card variant="borderless" title="基本信息" extra={<Space><Button type="link" onClick={() => setEditOpen(true)}>编辑</Button><Button type="text" icon={project.favorite ? <StarFilled style={{ color: "#faad14" }} /> : <StarOutlined />} onClick={() => { try { writeWorkspace({ ...workspace, projects: workspace.projects.map(row => row.id === projectId ? { ...row, favorite: !row.favorite } : row) }); } catch { msg.error("关注状态保存失败，请重试"); } }} /></Space>}>
       <Descriptions column={3} size="small"><Descriptions.Item label="项目名称">{project.name}</Descriptions.Item><Descriptions.Item label="项目负责人"><Tag color="blue">{project.owner}</Tag></Descriptions.Item><Descriptions.Item label="项目研发负责人">{(project.researchOwners ?? (project.researchOwner ? [project.researchOwner] : [])).map(name => <Tag color="green" key={name}>{name}</Tag>)}{!project.researchOwner && !project.researchOwners?.length && "-"}</Descriptions.Item><Descriptions.Item label="项目参与者">{project.participants.length ? project.participants.map(name => <Tag color="purple" key={name}>{name}</Tag>) : "-"}</Descriptions.Item><Descriptions.Item label="创建时间">{project.createdAt}</Descriptions.Item><Descriptions.Item label="项目预估金额"><Space size={4}><Tooltip title="按供应商参考价及当前已记录用量估算"><InfoCircleOutlined style={{ color: "#1677ff" }} /></Tooltip><strong>¥ {totalCost.toFixed(2)}</strong><EyeOutlined /><Button type="link" size="small" onClick={() => { setCostBatch(undefined); setCostOpen(true); }}>查看详情</Button></Space></Descriptions.Item></Descriptions>
@@ -66,7 +71,7 @@ export function ProjectDetailPage() {
       </>}
     </Card>
     <ProjectEditDialog project={project} open={editOpen} onClose={() => setEditOpen(false)} />
-    <ExecutorComposer open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
+    <ExecutorComposer open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
     <BatchCreateDialog key={cloneSource?.id ?? "create"} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
     <CostDialog project={project} batch={costBatch} open={costOpen} onClose={() => setCostOpen(false)} />
     <ResourceDialogs projectId={projectId} open={resourceOpen} historyOpen={historyOpen} onClose={() => setResourceOpen(false)} onHistoryClose={() => setHistoryOpen(false)} />

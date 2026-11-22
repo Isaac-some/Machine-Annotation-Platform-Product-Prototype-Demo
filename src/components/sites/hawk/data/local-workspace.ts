@@ -10,6 +10,7 @@ import type { DeliveryMode, ExportJob } from './delivery';
 import type { StreamPolicy, StreamRun } from './executor-streaming';
 
 export interface LocalExecutor {
+  pmcBridge?: import('./pmc-bridge').PmcBridge;
   runMode?: 'batch' | 'stream';
   streamPolicy?: StreamPolicy;
   stream?: StreamRun;

@@ -20,6 +20,7 @@ import { retryStreamStage, toggleStreamStage, streamLimitBlocks } from '../data/
 import { ExecutorStreamPanel, ExecutorCloneButton } from './executor-stream-panel';
 import { withPhase2Examples } from '../data/phase2-examples';
 import { resumeProductionForecast } from '../data/executor-resume-forecast';
+import { pmcReturnUrl } from '../data/pmc-bridge';
 import { beginDemoScenario } from '../data/executor-demo-scenarios';
 
 const STATES = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' } as const;
@@ -152,6 +153,7 @@ export function ExecutorWorkbench() {
   return <div className="hawk-executor-workbench">
     {holder}{modalHolder}
     <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap><ExecutorCloneButton executor={executor} /><span>本地模拟 · 浏览器保存</span></Space></header>
+    {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态与末端产量，不会发起真实生产。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => { const terminal = batches.at(-1); window.location.assign(pmcReturnUrl(executor.pmcBridge!, { executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready', completed: terminal?.success ?? 0, failed: terminal?.failed ?? 0 })); }}>回传并返回项目中枢</Button>} />}
     {storageError && <Alert type="error" showIcon message={storageError} />}
     <div className="hawk-executor-layout">
       <aside className="hawk-executor-sidebar" aria-label="执行器控制栏">
