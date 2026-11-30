@@ -110,8 +110,10 @@ export function ExecutorWorkbench() {
         <p className="hawk-executor-resume-footnote">估算仅供参考，不是新的取入上限。确认时将再次校验全部限制及当前可运行状态。</p>
       </div>, onOk: () => executeAction('resume') }); return;
     }
-    if (action !== 'start' || executor.runMode !== 'stream') { void executeAction(action); return; }
-    const p = executor.streamPolicy;
+    if (action !== 'start') { void executeAction(action); return; }
+    const streaming = executor.runMode === 'stream';
+    const knownInputCount = /^cid:\/\//i.test(executor.input ?? '') && executor.inputCount !== undefined && executor.inputCount > 0 && executor.stream?.source?.totalKnown !== false ? executor.inputCount : undefined;
+    const p = streaming ? executor.streamPolicy : undefined;
     const limits = [
       p?.costLimitCents ? { label: '成本上限', value: `¥${(p.costLimitCents / 100).toFixed(2)}` } : undefined,
       p?.inputLimit ? { label: '最多取入', value: `${p.inputLimit.toLocaleString()} 条` } : undefined,
@@ -120,10 +122,12 @@ export function ExecutorWorkbench() {
     const missing = [['成本上限', p?.costLimitCents], ['取数条数上限', p?.inputLimit]].filter(([, value]) => value === undefined).map(([label]) => label);
     modal.confirm({ title: '确认本轮输入与运行范围', okText: '确认一键运行', cancelText: '检查配置', width: 560,
       content: <div className="hawk-executor-start-notice">
-        <p className="hawk-executor-start-input">本轮输入 <strong>{executor.inputCount === undefined ? '总量尚未核实' : `${executor.inputCount.toLocaleString()} 条（当前可用）`}</strong></p>
+        <p className="hawk-executor-start-input">输入来源 <strong style={{ overflowWrap: 'anywhere' }}>{executor.input || '尚未配置'}</strong></p>
+        <p>运行方式：{streaming ? '流式运行' : `整批运行 · ${{ default: '默认', rigorous: '严谨', target: '目标模式' }[settings.mode]}`}</p>
+        {knownInputCount !== undefined ? <p>当前可用输入 <strong>{knownInputCount.toLocaleString()} 条</strong></p> : <p>输入总量尚未核实，暂不展示输入条数和完成百分比。</p>}
         {limits.length > 0 && <dl className="hawk-executor-start-limits">{limits.map(limit => <div key={limit.label}><dt>{limit.label}</dt><dd>{limit.value}</dd></div>)}</dl>}
-        {missing.length > 0 && <ul className="hawk-executor-unset-limits">{missing.map(label => <li key={label}>{label}未设置</li>)}</ul>}
-        <p>未设置的项目不限制运行；暂时无数据时等待，达到限制后全部批次暂停，不再自动收尾。</p>
+        {streaming && missing.length > 0 && <ul className="hawk-executor-unset-limits">{missing.map(label => <li key={label}>{label}未设置</li>)}</ul>}
+        <p>{streaming ? '未设置的项目不限制运行；暂时无数据时等待，达到限制后全部批次暂停，不再自动收尾。' : '确认后按当前输入及执行配置开始整批处理；取消不会启动运行。'}</p>
       </div>,
       onOk: () => executeAction(action),
     });

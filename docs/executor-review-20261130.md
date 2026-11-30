@@ -13,7 +13,7 @@ The local application and published Pages application share the same source and 
 | Duplicate RowKey | Record a blocking batch issue and pause. Single-record isolation and continued processing remain outside this version. |
 | Demo scenarios | Replace streaming CSV scenes with selected-CID, duplicate-key and explicit-end demonstrations. Selection prepares a scene; manual Start begins playback. |
 
-The unresolved scope of the no-input reminder timer and batch-mode confirmation dialog is retained. Unknown input totals do not display invented completion percentages.
+The no-input reminder timer scope remains unresolved. Confirmed on 2026-11-30: keep the batch-mode start confirmation dialog; hide only unverified input counts and completion percentages. Show the input source and execution mode, preserve explicit limits, and start only after confirmation.
 
 Validation: 150 model tests, 133 editor tests, lint and TypeScript checks, static build, public-source audit, and browser flows at desktop widths 1440/1920. The browser check covers CID validation, limit pause across reload, explicit continuation, all-batch end/export, duplicate keys and selected-CID admission. This is a local simulation, not production-service acceptance.
 
