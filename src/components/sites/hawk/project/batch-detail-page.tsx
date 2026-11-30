@@ -231,7 +231,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       <div className="hawk-batch-metrics-cost">
         <div className="hawk-batch-metrics">{[[n(batch.total), "总数", "#111827"], [n(batch.success), "成功", "#52c41a"], [n(batch.failed), "失败", "#ff4d4f"], [n(batch.filtered), "已过滤", "#faad14"]].map(([value, label, color]) => <div key={label}><strong style={{ color }}>{value}</strong><span>{label}</span></div>)}</div>
         <div className="hawk-batch-runtime-cost">
-        {execution?.showRunClock && <div className="hawk-batch-runtime"><span>实际运行时长</span><strong aria-label="批次实际运行时长">{execution.activeRunMs === undefined ? '—' : [Math.floor(execution.activeRunMs / 3600000), Math.floor(execution.activeRunMs / 60000) % 60, Math.floor(execution.activeRunMs / 1000) % 60].map(value => String(value).padStart(2, '0')).join(':')}</strong></div>}
+        {execution?.showRunClock && <div className="hawk-batch-runtime"><span title="只累计实际处理数据的时间；成功＋失败＋过滤等于已知输入总数时停表。等待新数据仍可保持运行中，时长不增长。">实际运行时长 ⓘ</span><strong aria-label="批次实际运行时长">{execution.activeRunMs === undefined ? '—' : [Math.floor(execution.activeRunMs / 3600000), Math.floor(execution.activeRunMs / 60000) % 60, Math.floor(execution.activeRunMs / 1000) % 60].map(value => String(value).padStart(2, '0')).join(':')}</strong></div>}
         <div className="hawk-batch-estimate"><span>批次预估成本</span><div><strong>{batch.cost === "-" ? "¥ 0.00" : batch.cost}</strong><Button type="link" onClick={() => setCostTarget("batch")}>查看成本详情 <RightOutlined /></Button></div></div>
         </div>
       </div>

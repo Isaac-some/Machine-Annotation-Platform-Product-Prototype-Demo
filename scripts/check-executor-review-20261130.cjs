@@ -1,0 +1,83 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const assert = require('node:assert/strict'), fs = require('node:fs');
+const base = process.env.DEMO_URL || 'http://127.0.0.1:3058/hawk/pipeline/executor/';
+const dir = process.env.CHECK_OUTPUT || 'verification/executor-review-20261130';
+fs.mkdirSync(dir, { recursive: true });
+const key = 'annotation-demo.local-workspace.v2', demo = 'executor-demo-showcase';
+(async () => {
+ const browser = await chromium.launch({ channel: 'chrome', headless: true });
+ const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+ const errors = [], checks = []; page.on('pageerror', e => errors.push(e.message));
+ const url = query => base + (base.includes('?') ? '&' : '?') + query;
+ const state = () => page.evaluate(({ key, demo }) => { const w = JSON.parse(localStorage.getItem(key)); const e = w.executors.find(e => e.id === demo); return { executor: e, batches: w.batches.filter(b => b.executorId === demo), jobs: (w.exportJobs || []).filter(j => j.executorId === demo) }; }, { key, demo });
+ const scene = async id => {
+  await page.goto(url('id=' + demo + '&demo=' + id));
+  await page.getByRole('button', { name: '开始演示', exact: true }).waitFor({ timeout: 60000 });
+  await page.getByRole('button', { name: '开始演示', exact: true }).click();
+ };
+ try {
+  await page.goto(url('id=phase2-reservoir&example=phase2'));
+  await page.getByRole('button', { name: '输入及执行器配置', exact: true }).click();
+  let dialog = page.getByRole('dialog');
+  assert.match(await dialog.innerText(), /本期流式仅支持 CID/);
+  await dialog.getByLabel('资源路径 / 圈选 ID').fill('tos://demo/rejected.csv');
+  await dialog.getByRole('button', { name: '保存配置', exact: true }).click();
+  await page.getByText('本期流式运行仅支持 CID，请先入库，再配置 CID 输入；CSV 可用于整批运行', { exact: true }).waitFor();
+  await page.screenshot({ path: dir + '/01-cid-validation.png' });
+  await dialog.getByRole('button', { name: /^取\s*消$/ }).click();
+  checks.push('CSV流式配置被阻止，CID来源范围可见');
+  await scene('cost');
+  await page.waitForFunction(({ key, demo }) => { const e = JSON.parse(localStorage.getItem(key)).executors.find(e => e.id === demo); return e.runtime.state === 'paused' && e.stream.stopReason === 'cost'; }, { key, demo }, { timeout: 20000 });
+  const frozen = await state();
+  assert(frozen.executor.stream.queues.flat().length > 0); assert(frozen.batches.every(b => b.status === '已暂停'));
+  await page.reload(); await page.getByRole('button', { name: '继续运行', exact: true }).waitFor();
+  await page.waitForTimeout(2600);
+  let after = await state(); assert.equal(after.executor.stream.costCents, frozen.executor.stream.costCents); assert.deepEqual(after.executor.stream.queues, frozen.executor.stream.queues);
+  await page.getByRole('button', { name: '累计费用与运行详情', exact: true }).click();
+  dialog = page.getByRole('dialog'); const text = await dialog.innerText();
+  assert.match(text, /所有批次已暂停/); assert.match(text, /通过率/); assert.doesNotMatch(text, /产出比|处理中 \/ 排队|收尾新增费用|收尾最终费用/);
+  await page.screenshot({ path: dir + '/02-limit-and-columns-1440.png' });
+  await page.setViewportSize({ width: 1920, height: 1080 }); await page.screenshot({ path: dir + '/03-limit-and-columns-1920.png' }); await page.setViewportSize({ width: 1440, height: 1000 });
+  await dialog.getByRole('button', { name: /^关\s*闭$/ }).click();
+  checks.push('成本达限全部暂停，刷新后队列/成本不变；产出比及处理中/排队列已删除');
+  // The limit dialog sends the user to the existing configuration; saving does not resume.
+  await page.getByRole('button', { name: '继续运行', exact: true }).click();
+  await page.getByRole('button', { name: '去配置', exact: true }).click();
+  dialog = page.getByRole('dialog'); await dialog.getByLabel('总成本上限（选填，元）').fill('999');
+  await dialog.getByRole('button', { name: '保存配置', exact: true }).click();
+  await page.waitForFunction(({ key, demo }) => JSON.parse(localStorage.getItem(key)).executors.find(e => e.id === demo).stream.costLimitCents === 99900, { key, demo });
+  after = await state(); assert.equal(after.executor.runtime.state, 'paused'); assert.deepEqual(after.executor.stream.queues, frozen.executor.stream.queues);
+  await page.getByRole('button', { name: '继续运行', exact: true }).click();
+  await page.getByRole('button', { name: '确认继续', exact: true }).click();
+  await page.waitForFunction(({ key, demo, cost }) => JSON.parse(localStorage.getItem(key)).executors.find(e => e.id === demo).stream.costCents > cost, { key, demo, cost: frozen.executor.stream.costCents });
+  checks.push('改上限保存不恢复，手动二次确认后才继续');
+  await scene('manual-end');
+  const beforeEnd = await state(); assert(beforeEnd.executor.stream.queues.flat().length > 0);
+  await page.getByRole('button', { name: '结束执行器', exact: true }).click();
+  dialog = page.getByRole('dialog'); assert.match(await dialog.innerText(), /所有批次处理/); assert.match(await dialog.innerText(), /已有结果保留/);
+  await page.waitForTimeout(250); await page.screenshot({ path: dir + '/04-end-confirmation.png' });
+  await dialog.getByRole('button', { name: '确认结束', exact: true }).click();
+  await page.waitForFunction(({ key, demo }) => { const w = JSON.parse(localStorage.getItem(key)); return w.executors.find(e => e.id === demo).runtime.state === 'ended' && w.batches.filter(b => b.executorId === demo).every(b => b.finish?.phase === 'done'); }, { key, demo }, { timeout: 20000 });
+  after = await state(); assert.equal(after.executor.stream.costCents, beforeEnd.executor.stream.costCents); assert.deepEqual(after.executor.stream.queues, beforeEnd.executor.stream.queues);
+  assert(after.jobs.length > 0); assert(after.jobs.every(j => j.status === 'succeeded'));
+  await page.screenshot({ path: dir + '/05-all-batches-ended.png' });
+  checks.push('人工结束全部批次，队列不处理/费用不增加，已有结果导出完成');
+  await scene('duplicate');
+  after = await state(); assert.equal(after.executor.runtime.state, 'paused'); assert(after.batches.some(b => b.batchIssues?.some(i => i.code === 'duplicate-rowkey')));
+  await page.screenshot({ path: dir + '/06-duplicate-key.png' });
+  checks.push('重复RowKey导致异常暂停，未静默隔离或继续');
+  await scene('selection');
+  await page.getByRole('button', { name: '打开演示抽屉', exact: true }).click();
+  const drawer = page.getByRole('dialog'); await drawer.getByText('本地演示：模拟输入源事件', { exact: true }).click();
+  assert(await drawer.getByRole('button', { name: '模拟新增数据', exact: true }).isDisabled());
+  assert.match(await drawer.innerText(), /平台圈选 CID：可读取现有数据，不支持持续灌入/);
+  await page.screenshot({ path: dir + '/07-selected-cid.png' });
+  checks.push('圈选CID只消费已有数据，新增灌入被禁用');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+  fs.writeFileSync(dir + '/report.json', JSON.stringify({ passed: true, url: base, checks, errors }, null, 2));
+  console.log(JSON.stringify({ passed: true, checks }, null, 2));
+ } catch (error) { await page.screenshot({ path: dir + '/failure.png' }); console.error('URL', page.url(), 'BODY', (await page.locator('body').innerText()).slice(-6000)); throw error; }
+ finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

@@ -53,12 +53,12 @@ test('workflow revision change restarts the time forecast sample window at the c
   assert(updated.timeEstimateRootIds.every(root => root > 500));
   assert(updated.estimateWindowActiveRunMs > 0);
 });
-test('optional cost ceiling stops new admission, drains in-flight work and leaves room to adjust the cap', () => {
+test('optional cost ceiling pauses the entire chain and preserves queued work and leaves room to adjust the cap', () => {
   let w = fresh(); get(w).streamPolicy.costLimitCents = 432; get(w).streamPolicy.reminderRatio = 60;
   w = finiteStart(w, 'phase2-demo');
   for (let i = 0; i < 100 && get(w).stream.phase !== 'review'; i++) w = tick(w, 1);
   const s = get(w).stream, admitted = s.admitted;
-  assert.equal(s.phase, 'review'); assert(admitted < 24); assert(s.triggerCostCents >= 432); assert(s.drainFinalCents > s.triggerCostCents); assert.equal(s.reminded, false);
+  assert.equal(s.phase, 'review'); assert(admitted < 24); assert(s.triggerCostCents >= 432); assert.equal(s.costCents, s.triggerCostCents); assert(s.queues.flat().length > 0); assert.equal(get(w).runtime.state, 'paused'); assert.equal(s.reminded, false);
   w = S.setStreamCostLimit(w, 'phase2-demo', 10000); assert.equal(get(w).stream.costLimitCents, 10000);
   w = S.continueStreamManually(w, 'phase2-demo'); w = tick(w, 200);
   assert.equal(get(w).stream.admitted, 24); assert.equal(get(w).stream.phase, 'completed');
@@ -69,12 +69,12 @@ test('legacy continue-on-cap becomes a hard stop while retaining reminder streng
   e.notification = { baseline: 3, reminder: 2, stop: 1, recipients: '创建人' };
   w = tick(finiteStart(w, e.id), 200);
   const result = get(w), prompt = result.stream.costPrompts.find(item => item.text.includes('达到成本上限'));
-  assert.equal(result.stream.triggerCostAction, 'drain');
+  assert.equal(result.runtime.state, 'paused');
   assert.equal(prompt.notificationLevel, 3);
   assert.equal(result.stream.phase, 'review');
   assert(result.stream.admitted < 24); assert.equal(result.stream.retryRound, 0);
-  assert(result.stream.costCents > result.stream.triggerCostCents);
-  assert.equal(result.stream.drainFinalCents, result.stream.costCents);
+  assert.equal(result.stream.costCents, result.stream.triggerCostCents);
+  assert.equal(result.stream.drainFinalCents, undefined);
 });
 test('legacy continue-on-cap cannot bypass the ceiling through manual recovery', () => {
   let w = fresh(); const e = get(w);
@@ -92,7 +92,7 @@ test('manual takeover still records a cap notification when admitted work crosse
   for (let i = 0; i < 50 && get(w).stream.triggerCostCents === undefined; i++) w = tick(w);
   const prompt = get(w).stream.costPrompts.find(item => item.text.includes('达到成本上限'));
   assert(prompt); assert.equal(prompt.notificationLevel, 4);
-  assert.equal(get(w).stream.phase, 'draining');
+  assert.equal(get(w).stream.phase, 'review'); assert.equal(get(w).runtime.state, 'paused');
 });
 test('no cost ceiling is valid and zero deliverables never create a unit-cost estimate', () => {
   let w = started(); assert.equal(get(w).stream.costLimitCents, undefined);
@@ -265,11 +265,11 @@ test('measured execution time counts concurrent stages once, excludes pause, blo
   assert.equal(get(w).stream.activeRunMs, undefined); // Legacy history is never fabricated.
 });
 
-test('input limit stops exactly at admitted count, drains downstream and requires a changed limit before continuation', () => {
+test('input limit stops exactly at admitted count, pauses downstream and requires a changed limit before continuation', () => {
   let w = fresh(); get(w).streamPolicy.inputLimit = 3;
   w = tick(finiteStart(w, 'phase2-demo'), 100);
   assert.equal(get(w).stream.admitted, 3); assert.equal(get(w).stream.stopReason, 'input');
-  assert.equal(get(w).stream.phase, 'review'); assert(get(w).stream.stages[2].outputs > 0);
+  assert.equal(get(w).stream.phase, 'review'); assert(get(w).stream.queues.flat().length > 0); assert.equal(get(w).runtime.state, 'paused');
   assert.equal(get(w).stream.retryRound, 0);
   assert.throws(() => S.continueStreamManually(w, 'phase2-demo'), /上限/);
   w = S.setStreamLimits(w, 'phase2-demo', { inputLimit: 6 });
@@ -327,7 +327,7 @@ const targetReached = (policy = {}) => {
   return w;
 };
 
-test('reaching the output goal drains without starting any new automatic retry', () => {
+test('reaching the output goal pauses without starting any new automatic retry', () => {
   let w = targetReached(); const before = structuredClone(get(w).stream);
   const results = w.batches.flatMap(b => b.results ?? []).map(r => r.id);
   w = tick(w, 100); const e = get(w);
@@ -355,20 +355,19 @@ test('cost and input ceilings prevent new retry rounds after reaching the output
     let w = targetReached();
     const s = get(w).stream;
     if (ceiling === 'cost') {
-      get(w).streamPolicy.costLimitCents = s.costCents + 1;
-      s.costLimitCents = s.costCents + 1;
+      get(w).streamPolicy.costLimitCents = s.costCents;
+      s.costLimitCents = s.costCents;
     } else {
       get(w).streamPolicy.inputLimit = s.admitted;
     }
     const admitted = s.admitted;
-    for (let i = 0; i < 100 && get(w).runtime.state === 'running'; i++) w = S.tickStream(w, 'phase2-demo', 1);
+    assert.throws(() => S.resumeStream(w, 'phase2-demo'), /上限|限制/);
     const after = get(w).stream;
     assert.equal(after.retryRound, 0, `${ceiling} ceiling must prevent new retries`);
     assert.equal(after.admitted, admitted);
     assert(after.failures.length > 0);
     assert.equal(after.phase, 'review');
-    if (ceiling === 'cost') assert(after.triggerCostCents !== undefined);
-    else assert.equal(after.stopReason, 'input');
+    assert.equal(after.stopReason, 'target'); assert.equal(get(w).runtime.state, 'paused');
   }
 });
 

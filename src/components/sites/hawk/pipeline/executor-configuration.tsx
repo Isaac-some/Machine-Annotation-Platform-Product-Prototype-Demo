@@ -4,12 +4,12 @@ import { useState } from 'react';
 import { Alert, Form, Input, InputNumber, Modal, Radio, Select, Switch, Typography } from 'antd';
 import { BellOutlined, CheckCircleOutlined, SafetyOutlined, AimOutlined, ClockCircleOutlined, DatabaseOutlined, DollarCircleOutlined } from '@ant-design/icons';
 import { executorSettings, type ExecutorSettings } from '../data/executor-settings';
-import type { StreamPolicy } from '../data/executor-streaming';
+import { validateStreamInput, type CidSourceKind, type StreamPolicy } from '../data/executor-streaming';
 import type { LocalExecutor } from '../data/local-workspace';
 import '../project/settings-dialog.css';
 import './executor-configuration.css';
 
-export type ExecutorConfigurationValues = { resource: string; count: number; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy; deliveryMode: 'sorted' | 'unsorted' };
+export type ExecutorConfigurationValues = { resource: string; count: number; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy; deliveryMode: 'sorted' | 'unsorted'; cidSourceKind?: CidSourceKind };
 const modeHelp = {
   default: '无失败数据时自动结束并继续；有失败时等待人工处理。',
   rigorous: '每个工作流计算完毕后都等待人工确认结束，即使全部成功。',
@@ -30,14 +30,15 @@ export function ExecutorConfiguration({ executor, summary, onCancel, onSave }: {
     try { if (locked && !limitsEditable) return; const values = await form.validateFields(); await onSave({ ...values, count: (values.runMode ?? executor.runMode ?? 'batch') === 'batch' ? executor.inputCount ?? 1 : values.count, streamPolicy: { maxRetries: 0, ...executor.streamPolicy, ...values.streamPolicy, targetOutputMode: 'count', targetOutputPercent: undefined, legacyTargetUnresolved: undefined, costLimitAction: 'drain' }, settings: executorSettings(values.settings) }); }
     catch (issue) { if (issue instanceof Error) setError(issue.message); }
   }}>
-    <Form form={form} disabled={locked && !limitsEditable} layout="vertical" initialValues={{ deliveryMode: executor.deliveryMode ?? 'sorted', resource: executor.input ?? '', count: executor.inputCount ?? 1, resourceType: executor.resourceType ?? 'video', settings: executorSettings(executor.settings), runMode: executor.runMode ?? 'batch', streamPolicy: { waitingReminderEnabled: true, waitingNormalMinutes: 30, waitingUrgentMinutes: 60, costLimitAction: 'drain', maxRetries: 0, observationSize: 1000, ...executor.streamPolicy } }}>
+    <Form form={form} disabled={locked && !limitsEditable} layout="vertical" initialValues={{ deliveryMode: executor.deliveryMode ?? 'sorted', resource: executor.input ?? '', count: executor.inputCount ?? 1, resourceType: executor.resourceType ?? 'video', cidSourceKind: executor.cidSourceKind, settings: executorSettings(executor.settings), runMode: executor.runMode ?? 'batch', streamPolicy: { waitingReminderEnabled: true, waitingNormalMinutes: 30, waitingUrgentMinutes: 60, costLimitAction: 'drain', maxRetries: 0, observationSize: 1000, ...executor.streamPolicy } }}>
       {summary && <Alert type="info" showIcon message="刚才的试算（仅供参考）" description={summary} />}
       {executor.streamPolicy?.legacyTargetUnresolved && <Alert type="warning" showIcon message="旧目标缺少输入基准，请重新确认成品数量后保存" />}
       {error && <Alert type="error" role="alert" showIcon message={error} />}
       <section className="hawk-settings-section">
         <details open={locked ? undefined : true}><summary className="hawk-config-locked-summary">{locked ? '输入资源已锁定 · 展开查看' : '本次输入资源'}</summary>
         <div className="hawk-executor-settings-fields">
-          <Form.Item name="resource" label="资源路径 / 圈选 ID" rules={[{ required: true, whitespace: true, message: '请填写输入资源' }, { pattern: /^(tos|cid|local|https?):\/\/.+/i, message: '请填写 tos://、CID:// 或有效的资源路径' }]}><Input disabled={locked} placeholder="tos://目录/input.csv 或 CID://资源ID" /></Form.Item>
+          <Form.Item name="resource" dependencies={['runMode']} label="资源路径 / 圈选 ID" rules={[{ required: true, whitespace: true, message: '请填写输入资源' }, { pattern: /^(tos|cid|local|https?):\/\/.+/i, message: '请填写 tos://、CID:// 或有效的资源路径' }, ({ getFieldValue }) => ({ validator(_, value) { try { if (getFieldValue('runMode') === 'stream') validateStreamInput(value ?? ''); return Promise.resolve(); } catch (issue) { return Promise.reject(issue); } } })]}><Input disabled={locked} placeholder={runMode === 'stream' ? 'CID://资源ID（本期流式仅支持 CID）' : 'tos://目录/input.csv 或 CID://资源ID'} /></Form.Item>
+          {runMode === 'stream' && <><Alert type="info" showIcon message="本期流式仅支持 CID，CSV 请先入库或改用整批运行。" /><Form.Item name="cidSourceKind" label="CID 来源"><Select disabled={locked} placeholder="选择来源类型，核对是否支持持续灌入" allowClear options={[{ value: 'ingestion', label: '入库流程 CID · 可持续灌入' }, { value: 'batch-output', label: '批次输出 CID · 可持续灌入' }, { value: 'selection', label: '平台圈选 CID · 仅现有数据，不支持灌入' }]} /></Form.Item></>}
           <div className="hawk-executor-config-grid">
             <Form.Item name="resourceType" label="输入资源类型" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: 'video', label: '视频' }, { value: 'image', label: '图片' }, { value: 'audio', label: '音频' }, { value: 'other', label: '其他' }]} /></Form.Item>
             {runMode === 'stream' && <Form.Item name="count" label="原始输入资源总量（条，原型模拟）" rules={[{ required: true, type: 'integer', min: 1, max: 10000, message: '原型支持 1–10,000 条模拟输入' }]}><InputNumber disabled={locked} min={1} max={10000} precision={0} style={{ width: '100%' }} /></Form.Item>}
@@ -49,7 +50,7 @@ export function ExecutorConfiguration({ executor, summary, onCancel, onSave }: {
         <div className="hawk-settings-section-heading"><h3>执行设置</h3><p>决定每个环节的结束与接续方式。</p></div>
         <Form.Item name="runMode" label="运行方式" hidden={locked}><Radio.Group disabled={locked} options={[{ value: 'batch', label: '整批运行' }, { value: 'stream', label: '流式运行' }]} /></Form.Item>
         {runMode === 'stream' ? <div className="hawk-executor-target-settings hawk-stream-settings">
-          <Alert type="info" showIcon message="达到任一运行限制后停止新增，在途继续收尾；保存配置不会自动继续。" />
+          <Alert type="info" showIcon message="达到任一运行限制后全部批次暂停，不再自动收尾；保存配置不会自动继续。" />
           <section className="hawk-stream-config-group">
             <div className="hawk-stream-config-heading"><DatabaseOutlined aria-hidden="true" /><div><strong>输入与目标成品</strong><p>目标与取入上限可择一或同时填写；预计所需输入仅供参考。</p></div></div>
             <div className="hawk-executor-config-grid">
@@ -62,7 +63,7 @@ export function ExecutorConfiguration({ executor, summary, onCancel, onSave }: {
             <div className="hawk-executor-config-grid">
               <Form.Item name={['streamPolicy', 'costLimitCents']} label="总成本上限（选填，元）" getValueProps={value => ({ value: value === undefined ? undefined : value / 100 })} getValueFromEvent={value => value === null || value === undefined ? undefined : Math.round(value * 100)}><InputNumber disabled={locked && !limitsEditable} min={0.01} precision={2} placeholder="留空表示不设上限" style={{ width: '100%' }} /></Form.Item>
             </div>
-            <Typography.Paragraph className="hawk-executor-config-note">触顶后停止新增输入；在途任务继续收尾，最终费用可能超过上限。</Typography.Paragraph>
+            <Typography.Paragraph className="hawk-executor-config-note">触顶后全部暂停，未完成队列与已有结果保留；在途请求的实际结算仍需核对，不承诺严格封顶。</Typography.Paragraph>
           </section>
           <section className="hawk-stream-config-group">
             <div className="hawk-stream-config-heading"><ClockCircleOutlined aria-hidden="true" /><div><strong>等待新数据提醒</strong><p>整个执行器暂无数据可处理时开始计时；提醒不会暂停运行。</p></div></div>

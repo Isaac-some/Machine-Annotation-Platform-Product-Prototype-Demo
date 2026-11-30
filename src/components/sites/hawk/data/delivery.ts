@@ -139,7 +139,8 @@ export function advanceBatchFinish(workspace: LocalWorkspace, batch: BatchRow, n
   if (!finish) return false;
   if (finish.phase === 'draining') {
     batch.success = Math.max(0, batch.success) + finish.inFlight; finish.inFlight = 0;
-    appendCompletedResults(batch, now);
+    // Stream results already carry one-to-many output identities; never synthesize rows from successful input counts.
+    if (workspace.executors.find(e => e.id === batch.executorId)?.runMode !== 'stream') appendCompletedResults(batch, now);
     batch.nodes.forEach(node => { if (node.status === '处理中') node.status = '已完成'; });
     batch.progress = batch.total > 0 ? Math.min(100, Math.round((batch.success + Math.max(0, batch.failed) + Math.max(0, batch.filtered)) / batch.total * 100)) : 0;
     if (finish.mode === 'none' || !(batch.results?.length)) {

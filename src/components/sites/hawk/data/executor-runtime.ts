@@ -1,4 +1,4 @@
-import { endStream } from './executor-streaming';
+import { validateStreamInput, type CidSourceKind, endStream } from './executor-streaming';
 import { validateDemoCount } from './executor-observation';
 import { startStream, tickStream, validateStreamPolicy, setStreamLimits, resumeStream, streamRunBlockReason, type StreamPolicy } from './executor-streaming';
 import { advanceBatchFinish, appendCompletedResults, beginBatchFinish, exportMembers } from './delivery';
@@ -73,11 +73,11 @@ export function setExecutorInput(workspace: LocalWorkspace, id: string, resource
 }
 
 /** Save resource and release rules atomically; an invalid form never saves half. */
-export function configureExecutor(workspace: LocalWorkspace, id: string, input: { resource: string; count: number; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy }): LocalWorkspace {
+export function configureExecutor(workspace: LocalWorkspace, id: string, input: { resource: string; count: number; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy; cidSourceKind?: CidSourceKind }): LocalWorkspace {
   const original = workspace.executors.find(item => item.id === id);
   if (!original?.runtime) throw new Error('请先暂停，再调整输入及执行器配置');
   if (original.runtime.started && original.runMode === 'stream') {
-    const unchanged = input.resource === original.input && input.count === original.inputCount && input.resourceType === original.resourceType && (input.runMode ?? original.runMode) === original.runMode && JSON.stringify(input.settings) === JSON.stringify(executorSettings(original.settings));
+    const unchanged = input.resource === original.input && input.count === original.inputCount && input.resourceType === original.resourceType && (input.cidSourceKind ?? original.cidSourceKind) === original.cidSourceKind && (input.runMode ?? original.runMode) === original.runMode && JSON.stringify(input.settings) === JSON.stringify(executorSettings(original.settings));
     if (!unchanged) throw new Error('执行已开始，只能修改运行限制；输入和其他生产配置已锁定');
     const before = original.streamPolicy!, after = input.streamPolicy;
     if (!after) throw new Error('请填写运行限制');
@@ -89,7 +89,7 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
   if (original.runtime.state === 'running') throw new Error('请先暂停，再调整输入及执行器配置');
   validateExecutorSettings(input.settings);
   if (original.runtime.started && (input.runMode ?? original.runMode ?? 'batch') !== (original.runMode ?? 'batch')) throw new Error('首次启动后运行方式已锁定');
-  if (input.runMode === 'stream') { if (!input.streamPolicy) throw new Error('请填写流式策略'); validateStreamPolicy(input.streamPolicy, input.count); }
+  if ((input.runMode ?? original.runMode) === 'stream') { validateStreamInput(input.resource);  if (!input.streamPolicy) throw new Error('请填写流式策略'); validateStreamPolicy(input.streamPolicy, input.count); }
   if (original.runtime.started && original.runMode === 'stream' && (input.streamPolicy?.sampleSize !== original.streamPolicy?.sampleSize || input.streamPolicy?.targetUnitCost !== original.streamPolicy?.targetUnitCost)) throw new Error('已启动的执行器不能修改旧版样本设置');
   if (!['video', 'image', 'audio', 'other'].includes(input.resourceType)) throw new Error('请选择输入资源类型');
   const next = original.runtime.started ? copy(workspace) : setExecutorInput(workspace, id, input.resource, input.count);
@@ -98,6 +98,7 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
   executor.runMode = input.runMode ?? executor.runMode ?? 'batch';
   executor.streamPolicy = input.streamPolicy;
   if (!original.runtime.started) {
+    executor.cidSourceKind = input.cidSourceKind;
     executor.resourceType = input.resourceType;
     executorBatches(next, executor)[0].material = { video: '视频', image: '图片', audio: '音频', other: '其他' }[input.resourceType];
   }
@@ -275,7 +276,7 @@ export function cloneExecutor(workspace: LocalWorkspace, sourceId: string, optio
     concurrency: options.includeConfiguration ? source.concurrency : undefined,
     deliveryMode: options.includeConfiguration ? source.deliveryMode : undefined, notification: options.includeConfiguration && source.notification ? { ...source.notification } : undefined,
     streamPolicy: options.includeConfiguration && source.streamPolicy ? { ...source.streamPolicy, costLimitCents: undefined } : undefined,
-    input: options.includeInput ? source.input : undefined, inputCount: options.includeInput ? source.inputCount : undefined, resourceType: options.includeInput ? source.resourceType : undefined };
+    cidSourceKind: options.includeInput ? source.cidSourceKind : undefined, input: options.includeInput ? source.input : undefined, inputCount: options.includeInput ? source.inputCount : undefined, resourceType: options.includeInput ? source.resourceType : undefined };
   next.executors.push(cloned);
   const snapshots = Object.fromEntries(flows.map((flow, index) => [flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`, { nodes: (executorBatches(workspace, source)[index]?.nodes ?? []).map(node => ({ id: String(node.seq), data: { operatorId: 'clone-snapshot', label: node.name } })) }]));
   return initializeExecutor(next, id, snapshots);

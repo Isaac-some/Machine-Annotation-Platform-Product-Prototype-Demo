@@ -76,16 +76,16 @@ test('confirmation rechecks batch blockers created after the dialog opened',()=>
  w.batches.find(b=>b.id===e.runtime.batchIds[0]).batchIssues=[{code:'unavailable',title:'资源不可用',message:'请重新检查'}];
  assert.equal(R.canExecutorAction(w,e,'resume'),false);assert.throws(()=>S.resumeStream(w,e.id),/阻断故障/);assert.equal(e.runtime.state,'paused');
 });
-test('ending is permanent while existing queues drain and batch results remain exportable',()=>{
+test('ending stops existing queues permanently and preserves completed results',()=>{
  let w=fixture(),e=item(w),id=e.id;e.stream.queues[0]=[{key:'1001',root:1001,stage:0,attempt:0}];e.stream.admitted=1001;
  w=R.changeExecutorState(w,id,'end');const admitted=item(w).stream.admitted;
  for(let i=0;i<25;i++)w=S.tickStream(w,id,1000);
  e=item(w);assert.equal(e.runtime.state,'ended');assert.equal(e.stream.phase,'completed');assert.equal(e.stream.admitted,admitted);assert.equal(R.canExecutorAction(w,e,'resume'),false);assert.throws(()=>S.resumeStream(w,id));assert.throws(()=>S.recordStreamSourceEvent(w,id,{kind:'data',count:10}));
- assert(w.batches.filter(b=>e.runtime.batchIds.includes(b.id)).some(b=>b.results.length>0));assert.equal(R.canExecutorAction(JSON.parse(JSON.stringify(w)),e,'start'),false);
+ assert.equal(e.stream.queues[0].length,1); assert(w.batches.filter(b=>e.runtime.batchIds.includes(b.id)).every(b=>b.finish));assert.equal(R.canExecutorAction(JSON.parse(JSON.stringify(w)),e,'start'),false);
 });
-test('a paused batch can finish after executor intake ends without reopening the source',()=>{
+test('an ended batch cannot resume unfinished work or accrue processing costs',()=>{
  let w=fixture(),e=item(w),id=e.id;e.stream.queues[0]=[{key:'1001',root:1001,stage:0,attempt:0}];e.stream.admitted=1001;e.stream.pausedStages=[0];e.stream.source={initialInputCount:e.inputCount,lastActivityAt:Date.now(),closed:false,waiting:false};
  w=R.changeExecutorState(w,id,'end');w=S.tickStream(w,id,1000);assert.equal(item(w).stream.queues[0].length,1);
- w=S.toggleStreamStage(w,id,0);for(let i=0;i<25;i++)w=S.tickStream(w,id,1000);
+ assert.throws(()=>S.toggleStreamStage(w,id,0),/不能调整环节/); const frozenCost=item(w).stream.costCents; for(let i=0;i<25;i++)w=S.tickStream(w,id,1000); assert.equal(item(w).stream.costCents,frozenCost);
  e=item(w);assert.equal(e.runtime.state,'ended');assert.equal(e.stream.phase,'completed');assert.equal(e.stream.admitted,1001);assert.equal(e.stream.source.closed,true);
 });

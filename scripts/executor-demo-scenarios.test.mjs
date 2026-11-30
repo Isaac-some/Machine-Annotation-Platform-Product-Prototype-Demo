@@ -30,8 +30,8 @@ for(const scenario of DEMO_SCENARIOS)test(`demo reaches expected state within si
  if(['cost','input','target'].includes(scenario.id))assert.equal(s.stopReason,scenario.id);
  if(scenario.id==='time') { assert.equal(s.stopReason, undefined); assert.equal(e.runtime.state, 'running'); }
  if(scenario.id==='idle') { assert.equal(e.runtime.state, 'running'); assert(s.waitNotifications.some(n=>n.level==='normal')); }
- if(scenario.id==='csv')assert.equal(s.source.totalKnown,true);
- if(scenario.id==='csv-invalid')assert.match(s.source.error,/RowKey/);
+ if(scenario.id==='selection')assert.equal(e.cidSourceKind,'selection');
+ if(scenario.id==='duplicate') { assert.equal(e.runtime.state,'paused'); assert(w.batches.some(b=>b.batchIssues?.some(i=>i.code==='duplicate-rowkey'))); }
  if(scenario.id==='insufficient')assert.equal(s.source.waiting,true);
  if(scenario.id==='end')assert.equal(s.phase,'completed');
  if(scenario.id==='error')assert.equal(s.stopReason,'source-error');
@@ -44,7 +44,7 @@ for(const scenario of DEMO_SCENARIOS)test(`demo reaches expected state within si
 });
 test('switching scenarios reuses batches and does not run the previous demo in background',()=>{
  let w=prepareDemoScenario(fresh(),'phase2-reservoir','cost');const ids=w.executors.find(e=>e.id===DEMO_EXECUTOR_ID).runtime.batchIds.slice(),count=w.batches.length;
- for(const id of ['zero','csv','input','cost'])w=prepareDemoScenario(w,DEMO_EXECUTOR_ID,id);
+ for(const id of ['zero','selection','input','cost'])w=prepareDemoScenario(w,DEMO_EXECUTOR_ID,id);
  assert.equal(w.batches.length,count);assert.deepEqual(w.executors.find(e=>e.id===DEMO_EXECUTOR_ID).runtime.batchIds,ids);
  assert.equal(w.executors.filter(e=>e.runtime?.state==='running').length,0);
 });
@@ -83,22 +83,13 @@ test('retry fixture exposes failed rows and clears only the stage being recovere
  assert.deepEqual(w.batches.find(b=>b.id===ids[1]).failureDetails,[]);
  assert.deepEqual(w.batches.find(b=>b.id===ids[0]).failureDetails,first);
 });
-test('cost demo reaches the boundary, drains completely within 10 seconds and then stops spending',()=>{
- let w=beginDemoScenario(prepareDemoScenario(fresh(),'phase2-reservoir','cost'),DEMO_EXECUTOR_ID),admitted,remaining;
- for(let i=0;i<8;i++){
-  w=S.tickStream(w,DEMO_EXECUTOR_ID,1200);
-  const s=w.executors.find(e=>e.id===DEMO_EXECUTOR_ID).stream;
-  if(s.stopReason==='cost'){
-   admitted??=s.admitted;assert.equal(s.admitted,admitted,'no new input after the boundary');
-   const roots=new Set(s.queues.flat().map(t=>t.root)).size;
-   if(remaining!==undefined)assert(roots<=remaining,'in-flight original inputs must converge');
-   remaining=roots;
-  }
- }
- assert.notEqual(admitted,undefined);
- const e=w.executors.find(e=>e.id===DEMO_EXECUTOR_ID);
- assert.equal(e.stream.phase,'review');assert.equal(e.runtime.state,'waiting');assert.equal(remaining,0);
- const cost=e.stream.costCents;
+test('cost demo pauses every batch within 10 seconds and preserves pending queues across reload',()=>{
+ let w=beginDemoScenario(prepareDemoScenario(fresh(),'phase2-reservoir','cost'),DEMO_EXECUTOR_ID);
+ for(let i=0;i<8;i++)w=S.tickStream(w,DEMO_EXECUTOR_ID,1200);
+ const e=w.executors.find(e=>e.id===DEMO_EXECUTOR_ID),s=e.stream;
+ assert.equal(s.stopReason,'cost'); assert.equal(s.phase,'review'); assert.equal(e.runtime.state,'paused');
+ assert(s.queues.flat().length>0); assert(w.batches.filter(b=>b.executorId===e.id).every(b=>b.status==='已暂停'));
+ const snapshot=JSON.stringify(w); w=JSON.parse(snapshot);
  for(let i=0;i<10;i++)w=S.tickStream(w,DEMO_EXECUTOR_ID,1200);
- assert.equal(w.executors.find(e=>e.id===DEMO_EXECUTOR_ID).stream.costCents,cost);
+ assert.equal(JSON.stringify(w),snapshot);
 });

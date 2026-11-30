@@ -2,11 +2,15 @@ import { updateStreamWaiting } from './executor-waiting';
 import { prepareProductionObservation, freezeProductionObservation, productionConfigurationKey, type ProductionObservation } from './executor-production-observation';
 import { observationCheckpoints, observationStep as percentStep, validateDemoCount } from './executor-observation';
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
-import { cloneWorkspace } from './delivery';
+import { cloneWorkspace, beginBatchFinish, advanceBatchFinish } from './delivery';
 import { hasBlockingBatchIssues } from './batch-common';
 import type { RunTimeTrace } from './executor-run-time';
 import { prepareTimeObservation, recordTimeObservation, type TimeObservation, type ResourceTimeEvidence } from './executor-time-estimates';
 
+export type CidSourceKind = 'ingestion' | 'batch-output' | 'selection';
+export function validateStreamInput(resource: string) {
+  if (!/^cid:\/\/.+/i.test(resource)) throw new Error('本期流式运行仅支持 CID，请先入库，再配置 CID 输入；CSV 可用于整批运行');
+}
 export type StreamPolicy = {
   legacyTargetUnresolved?: boolean;
   targetOutputMode?: 'count' | 'percent';
@@ -109,8 +113,9 @@ export function startStream(w: LocalWorkspace, id: string): LocalWorkspace {
   if (!e?.runtime || !e.streamPolicy || e.runtime.started) throw new Error('请先配置流式策略，已启动的执行器不能重新开始');
   validateStreamPolicy(e.streamPolicy, e.inputCount ?? 0);
   if (!e.input || !e.runtime.batchIds.length) throw new Error('请先配置输入与已发布工作流');
+  validateStreamInput(e.input);
   e.stream = newStreamRun(e.runtime.batchIds.length, e.streamPolicy.costLimitCents); if (id === 'phase2-zero') e.stream.demoOutcome = 'zero'; e.stream.clockBoundaryAt = Date.now(); e.runtime.started = true; e.runtime.state = 'running';
-  e.stream.source = { lastActivityAt: Date.now(), closed: false, waiting: false, initialInputCount: e.inputCount!, totalKnown: !/\.csv(?:$|[?#])/i.test(e.input ?? ''), readingTicks: 0, rowKeyValid: !/missing-rowkey/i.test(e.input ?? '') };
+  e.stream.source = { lastActivityAt: Date.now(), closed: false, waiting: false, initialInputCount: e.inputCount!, totalKnown: true };
   e.streamPolicy.costLimitAction = 'drain';
   prepareTimeObservation(e); prepareProductionObservation(e);
   event(e.stream, '开始连续生产；成本上限为可选项，预测将随演示观测数据更新');
@@ -138,13 +143,23 @@ export function setStreamLimits(w: LocalWorkspace, id: string, limits: StreamLim
   event(s, '运行限制已保存；已停止取数时仍须在主界面手动继续');
   return next;
 }
-export type StreamSourceEvent = { kind: 'data'; count: number } | { kind: 'message' | 'heartbeat' | 'progress' | 'end' | 'recovered' } | { kind: 'error'; message: string };
+export type StreamSourceEvent = { kind: 'duplicate'; rowkey: string; stage: number } | { kind: 'data'; count: number } | { kind: 'message' | 'heartbeat' | 'progress' | 'end' | 'recovered' } | { kind: 'error'; message: string };
 export function recordStreamSourceEvent(w: LocalWorkspace, id: string, signal: StreamSourceEvent, now = Date.now()): LocalWorkspace {
   const next = cloneWorkspace(w), e = next.executors.find(x => x.id === id)!, s = e?.stream;
   if (!s || !s.source || s.phase === 'completed') throw new Error('当前执行器未开启持续供数');
   if (!Number.isFinite(now) || now < s.source.lastActivityAt) throw new Error('输入源事件时间无效');
   if (s.source.closed) throw new Error('输入源已明确供数结束');
+  if (signal.kind === 'duplicate') {
+    if (!Number.isSafeInteger(signal.stage) || !s.stages[signal.stage] || !signal.rowkey.trim()) throw new Error('请选择有效环节并填写重复 RowKey');
+    const batch = batchesFor(next, e)[signal.stage];
+    batch.batchIssues ??= [];
+    if (!batch.batchIssues.some(issue => issue.code === 'duplicate-rowkey')) batch.batchIssues.push({ code: 'duplicate-rowkey', title: 'RowKey 重复', message: `输入中发现重复 RowKey：${signal.rowkey}；本期异常暂停，不自动去重或跳过。` });
+    e.runtime!.state = 'paused'; s.phase = 'review'; s.waitingEpisode = undefined;
+    s.reason = `第 ${signal.stage + 1} 环节 RowKey 重复，异常暂停；请先排查输入。单条隔离后继续处理不在本期范围。`;
+    event(s, s.reason); sync(next, e); return next;
+  }
   if (signal.kind === 'data') {
+    if (e.cidSourceKind === 'selection') throw new Error('圈选 CID 仅使用现有数据，不支持持续灌入；请改用入库或批次输出 CID');
     validateDemoCount((e.inputCount ?? 0) + signal.count);
     if (!Number.isSafeInteger(signal.count) || signal.count < 1 || !Number.isSafeInteger((e.inputCount ?? 0) + signal.count)) throw new Error('新增数据量须为正整数');
     e.inputCount = (e.inputCount ?? 0) + signal.count;
@@ -165,6 +180,7 @@ export function recordStreamSourceEvent(w: LocalWorkspace, id: string, signal: S
 export function streamRunBlockReason(e: LocalExecutor, workspace?: LocalWorkspace): string | undefined {
   const s = e.stream, p = e.streamPolicy;
   if (!s || !p) return '执行器尚未启动';
+  if (e.input && !/^cid:\/\//i.test(e.input)) return '旧版流式输入不受支持，请克隆执行器并重新配置 CID；原结果保留';
   if (p.legacyTargetUnresolved) return '旧成品目标缺少原始输入基准，请重新确认数量目标';
   if (s.endedIntake || e.runtime?.state === 'ended') return '执行器已结束，不再从源头取数';
   if (workspace && batchesFor(workspace, e).some(hasBlockingBatchIssues)) return '关联批次仍有阻断故障，请先处理并重新检查';
@@ -184,11 +200,18 @@ export function endStream(w: LocalWorkspace, id: string): LocalWorkspace {
   const next = cloneWorkspace(w), e = next.executors.find(x => x.id === id), s = e?.stream;
   if (!e?.runtime || !s || !['paused', 'waiting'].includes(e.runtime.state) || s.phase === 'draining' || s.stageRecovery || s.endedIntake) throw new Error('请先暂停并等待当前操作完成，再结束执行器');
   s.waitingEpisode = undefined;
-  s.endedIntake = true; s.phase = queued(s) ? 'draining' : 'completed'; s.manualAdmission = false;
+  s.endedIntake = true; s.phase = 'completed'; s.manualAdmission = false; s.automaticRetrying = false;
   s.clockBoundaryAt = Date.now();
   if (s.source) s.source.closed = true;
-  e.runtime.state = 'ended'; s.reason = '执行器已结束，不再从源头取数；已有批次继续处理，导出由批次负责。';
-  event(s, s.reason); sync(next, e); return next;
+  e.runtime.state = 'ended'; s.reason = '执行器及所有批次已结束；未完成数据停止处理，已有结果保留，并按批次既有配置生成交付文件。';
+  event(s, s.reason);
+  for (const batch of batchesFor(next, e)) {
+    batch.status = '已暂停';
+    batch.nodes.forEach(node => { if (node.status !== '已完成') node.status = '待处理'; });
+    beginBatchFinish(next, batch.id);
+    advanceBatchFinish(next, batch);
+  }
+  return next;
 }
 export function resumeStream(w: LocalWorkspace, id: string, now = Date.now()): LocalWorkspace {
   const next = cloneWorkspace(w), e = next.executors.find(x => x.id === id)!, s = e?.stream;
@@ -226,14 +249,19 @@ function runLimitReason(e: LocalExecutor): 'cost' | 'input' | 'target' | undefin
 }
 function enforceRunLimits(e: LocalExecutor) {
   const s = e.stream!, reason = runLimitReason(e);
-  const targetDraining = s.phase === 'draining' && s.stopReason === 'target';
-  if (!reason || s.phase !== 'production' && !targetDraining || s.control !== 'automatic' && !s.manualAdmission && !s.stageRecovery) return;
-  if (targetDraining && reason === 'target') return;
-  s.stopReason = reason; s.phase = 'draining';
-  s.reason = reason === 'target'
-    ? '达到目标成品量：停止新增输入及新增自动重试，在途任务继续收尾'
-    : `${reason === 'cost' ? '达到成本上限' : reason === 'input' ? '达到输入条数上限' : '达到累计运行时长上限'}：停止新增输入及自动重试，在途任务继续收尾`;
-  event(s, s.reason);
+  if (!reason || s.phase === 'completed' || s.endedIntake) return false;
+  // Pause the whole chain at the first reached limit. Preserve queues for explicit continuation.
+  if (s.stopReason !== reason || e.runtime!.state !== 'paused') {
+    s.stopReason = reason; s.phase = 'review'; s.manualAdmission = false;
+    s.waitingEpisode = undefined; e.runtime!.state = 'paused';
+    s.reason = `${({ cost: '达到成本上限', input: '达到输入条数上限', target: '达到目标成品量' })[reason]}：所有批次已暂停，不再自动收尾；未完成队列和已有结果保留，调整限制后手动继续。`;
+    if (reason === 'cost') {
+      s.triggerCostCents ??= s.costCents; s.drainFinalCents = undefined;
+      costPrompt(s, s.reason, notificationLevel(e, 'stop'));
+    }
+    event(s, s.reason);
+  }
+  return true;
 }
 function automaticRetryEligible(s: StreamRun, token: StreamToken) {
   return token.attempt === 0 && !s.automaticRetries?.[`${token.stage}:${token.key}`];
@@ -289,6 +317,7 @@ function sync(w: LocalWorkspace, e: LocalExecutor) {
       message: '合成处理失败；可从本环节重试，未提供真实算子定位。',
     }));
     b.progress = b.total > 0 ? Math.min(100, Math.round(stage.processed / b.total * 100)) : 0;
+    if (b.finish && s.endedIntake) return;
     b.status = e.runtime!.state === 'paused' || s.pausedStages?.includes(i) ? '已暂停' : s.phase === 'draining' ? '收尾中' : s.phase === 'review' ? '已暂停' : s.phase === 'completed' ? '已完成' : '运行中';
     b.inputResource = i ? `CID://stream/${e.id}/${batches[i - 1].id}` : e.input ?? '';
     b.nodes.forEach(node => { node.status = s.queues[i].length ? '处理中' : stage.processed ? '已完成' : '待处理'; if (b.status === '已暂停' && node.status !== '已完成') node.status = '已暂停'; node.cost = b.cost; });
@@ -297,10 +326,13 @@ function sync(w: LocalWorkspace, e: LocalExecutor) {
 /** Synthetic local costs/outcomes only. Every admitted input runs without a sample gate. */
 export function tickStream(w: LocalWorkspace, id: string, observedProcessingMs = 0, observedAt?: number): LocalWorkspace {
   const original = w.executors.find(x => x.id === id);
-  if (!original?.stream || original.stream.demoPlayback?.awaitingStart || original.runtime?.state !== 'running' && !(original.stream.endedIntake && original.stream.phase === 'draining')) return w;
+  if (!original?.stream || original.stream.demoPlayback?.awaitingStart || original.runtime?.state !== 'running' || original.stream.endedIntake) return w;
   const next = cloneWorkspace(w), e = next.executors.find(x => x.id === id)!, s = e.stream!, p = e.streamPolicy!, bs = batchesFor(next, e);
   const now = observedAt ?? Date.now();
   s.inputMetrics ??= {}; s.settledRootIds ??= [];
+  if (enforceRunLimits(e)) { sync(next, e); return next; }
+  if (bs.some(hasBlockingBatchIssues)) { e.runtime!.state = 'paused'; s.phase = 'review'; s.reason = '关联批次异常，已暂停；请处理阻断故障后再继续'; sync(next, e); return next; }
+  if (e.input && !/^cid:\/\//i.test(e.input)) { e.runtime!.state = 'paused'; s.phase = 'review'; s.reason = '旧版流式输入不受支持，请克隆并配置 CID；原结果保留'; sync(next, e); return next; }
   prepareTimeObservation(e); prepareProductionObservation(e);
   const processingStartMs = s.observationRunMs ?? s.activeRunMs ?? 0;
   s.observationRunMs = processingStartMs;
@@ -317,15 +349,6 @@ export function tickStream(w: LocalWorkspace, id: string, observedProcessingMs =
     s.timeEstimateMetrics = {};
     s.estimateAtInputCount = undefined;
     event(s, '工作流配置已变化；按新配置重新收集估算样本');
-  }
-  if (s.source?.totalKnown === false && !s.source.error) {
-    s.source.readingTicks = (s.source.readingTicks ?? 0) + 1;
-    if (s.source.readingTicks < 2) { s.reason = '正在读取 CSV 并校验 RowKey；总量待确认'; sync(next, e); return next; }
-    if (s.source.rowKeyValid === false) {
-      s.source.error = 'CSV 缺少 RowKey，请修正输入后重试'; s.stopReason = 'source-error'; s.phase = 'review'; e.runtime!.state = 'waiting';
-      s.reason = s.source.error; sync(next, e); return next;
-    }
-    s.source.totalKnown = true; s.reason = 'CSV 已读取并通过 RowKey 校验';
   }
   if (s.stageRecovery?.preparation !== undefined) {
     s.stageRecovery.preparation = Math.min(100, s.stageRecovery.preparation + 25);
@@ -381,13 +404,7 @@ export function tickStream(w: LocalWorkspace, id: string, observedProcessingMs =
         if (i + 1 < s.queues.length) s.queues[i + 1].push({ key, root: token.root, stage: i + 1, attempt: 0 });
       }
     }
-    if (s.costLimitCents && s.costCents >= s.costLimitCents && s.triggerCostCents === undefined) {
-      s.triggerCostCents = s.costCents; s.triggerCostAction = 'drain';
-      const message = '达到成本上限：已停止新增取入与新增自动重试，已取入数据继续收尾';
-      s.reason = message;
-      if (s.phase === 'production') { s.phase = 'draining'; s.stopReason = 'cost'; }
-      event(s, message); costPrompt(s, message, notificationLevel(e, 'stop'));
-    }
+    if (enforceRunLimits(e)) break;
   }
   enforceRunLimits(e);
   const limit = e.inputCount!;

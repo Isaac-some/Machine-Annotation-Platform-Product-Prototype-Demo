@@ -26,18 +26,20 @@ export function ExecutorSourceControls({ executor: e }: { executor: LocalExecuto
       if (!await writeWorkspace(tickStream(current, e.id))) throw new Error('本地保存失败');
     } catch (issue) { msg.error(issue instanceof Error ? issue.message : '操作失败'); }
   };
+  const canAppend = e.cidSourceKind !== 'selection';
   const done = e.stream?.phase === 'completed';
   return <section className="hawk-stream-source" aria-label="输入源状态">
-    {holder}<Space wrap><strong>输入源状态</strong><Tag>{source.closed ? '供数已结束' : source.error ? '检查失败' : e.stream?.phase === 'review' ? '取数已暂停' : source.waiting ? '等待新数据' : '持续接收'}</Tag></Space>
+    {holder}<Space wrap><strong>输入源状态</strong><Tag>{e.runtime?.state === 'ended' ? '已结束' : e.runtime?.state === 'paused' ? '取数已暂停' : source.closed ? '供数已结束' : source.error ? '检查失败' : e.stream?.phase === 'review' ? '取数已暂停' : source.waiting ? '等待新数据' : '持续接收'}</Tag></Space>
+    <p>{e.cidSourceKind === 'selection' ? '平台圈选 CID：可读取现有数据，不支持持续灌入。' : e.cidSourceKind === 'batch-output' ? '批次输出 CID：支持持续灌入。' : e.cidSourceKind === 'ingestion' ? '入库流程 CID：支持持续灌入。' : 'CID 来源类型未核实，请在启动前核对持续供数能力。'}</p>
     {source.error && <Alert type="error" showIcon message={source.error} />}
     {e.stream?.reason && <p>{e.stream.reason}</p>}
     <p>{settings.enabled ? `持续等待 ${settings.normalMinutes} 分钟普通通知、${settings.urgentMinutes} 分钟加急；不会暂停运行。` : '等待提醒已关闭；新数据到来后自动接续。'}</p>
-    {e.stream?.waitNotifications?.slice(-2).map((notice, index) => <Alert key={`${notice.at}-${index}`} type={notice.level === 'urgent' ? 'warning' : 'info'} showIcon message={notice.text} description="本地演示已记录提醒事件，不发送真实消息。" />)}
+    {e.stream?.waitNotifications?.slice(-2).map((notice, index) => <Alert key={`${notice.at}-${index}`} type={notice.level === 'urgent' ? 'warning' : 'info'} showIcon message={notice.text} description="本地演示由执行器统一记录本类提醒，所属批次不重复通知；不发送真实消息。" />)}
     <details><summary>本地演示：模拟输入源事件</summary>
       <p>以下按钮仅模拟源消息，未连接真实存储服务。暂停后收到新数据或心跳不会自动继续；请在主界面操作。</p>
       <Space wrap>
         <InputNumber aria-label="模拟新增数据量" min={1} precision={0} value={count} onChange={setCount} disabled={source.closed || done} />
-        <Button disabled={source.closed || done || count === null || count < 1} onClick={() => void send({ kind: 'data', count: count! })}>模拟新增数据</Button>
+        <Button disabled={!canAppend || source.closed || done || count === null || count < 1} onClick={() => void send({ kind: 'data', count: count! })}>模拟新增数据</Button>
         <Button disabled={source.closed || done} onClick={() => void send({ kind: 'message' })}>源消息</Button>
         <Button disabled={source.closed || done} onClick={() => void send({ kind: 'heartbeat' })}>源心跳</Button>
         <Button disabled={source.closed || done} onClick={() => void send({ kind: 'progress' })}>传输进度</Button>
@@ -46,6 +48,7 @@ export function ExecutorSourceControls({ executor: e }: { executor: LocalExecuto
         <Button disabled={source.closed || done} onClick={() => void send({ kind: 'error', message: '输入源检查失败（本地模拟）' })}>模拟检查失败</Button>
         <Button disabled={source.closed || done || !source.error} onClick={() => void send({ kind: 'recovered' })}>检查恢复成功</Button>
         <Button disabled={source.closed || done} onClick={() => void send({ kind: 'end' })}>明确供数结束</Button>
+        <Button disabled={source.closed || done || e.runtime?.state !== 'running'} onClick={() => void send({ kind: 'duplicate', rowkey: 'demo-duplicate-key', stage: 0 })}>模拟重复RowKey</Button>
       </Space>
     </details>
   </section>;

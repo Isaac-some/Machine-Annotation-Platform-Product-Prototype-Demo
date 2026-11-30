@@ -23,6 +23,7 @@ export interface LocalExecutor {
   source: 'selection' | 'canvas'; flowIds: string[]; flows: PipelineDraft[];
   input?: string; concurrency?: number; updatedAt?: string;
   inputCount?: number;
+  cidSourceKind?: import('./executor-streaming').CidSourceKind;
   resourceType?: 'video' | 'image' | 'audio' | 'other';
   settings?: ExecutorSettings;
   runtime?: {

@@ -19,7 +19,7 @@ export function finishStandaloneBatch(workspace: LocalWorkspace, batchId: number
 export function tickWorkspace(workspace: LocalWorkspace, now = Date.now(), observedProcessingMs = 0): LocalWorkspace {
   let next = tickExportJobs(workspace, now);
   for (const executor of next.executors) next = tickExecutor(next, executor.id, observedProcessingMs, now);
-  const batches = next.batches.filter(batch => !batch.executorId && (batch.retryTask && batch.retryTask.phase !== 'done' || batch.finish && batch.finish.phase !== 'done' || batch.simulation && batch.status === '运行中'));
+  const batches = next.batches.filter(batch => (!batch.executorId || next.executors.some(e => e.id === batch.executorId && e.runtime?.state === 'ended' && e.runMode === 'stream')) && (batch.retryTask && batch.retryTask.phase !== 'done' || batch.finish && batch.finish.phase !== 'done' || batch.simulation && batch.status === '运行中'));
   if (!batches.length) return next;
   next = cloneWorkspace(next);
   for (const id of batches.map(batch => batch.id)) {

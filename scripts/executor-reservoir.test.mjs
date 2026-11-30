@@ -51,7 +51,7 @@ test('configuration updates preserve counters and a latched stop; unrelated prod
   let w = fresh(); get(w).streamPolicy.inputLimit = 2; w = tick(w);
   const e = get(w), before = structuredClone(e.stream), form = inputs(e); form.streamPolicy.inputLimit = 5;
   w = R.configureExecutor(w, id, form);
-  assert.equal(get(w).runtime.state, 'waiting'); assert.equal(get(w).stream.phase, 'review');
+  assert.equal(get(w).runtime.state, 'paused'); assert.equal(get(w).stream.phase, 'review');
   assert.equal(get(w).stream.costCents, before.costCents); assert.equal(get(w).stream.admitted, before.admitted);
   assert.equal(get(w).stream.activeRunMs, before.activeRunMs);
   const snapshot = JSON.stringify(w), invalid = inputs(get(w)); invalid.streamPolicy.inputLimit = 1;

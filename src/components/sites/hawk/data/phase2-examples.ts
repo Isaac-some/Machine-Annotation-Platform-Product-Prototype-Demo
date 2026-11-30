@@ -11,7 +11,7 @@ const PHASE2_EXECUTOR_NAMES = {
   'phase2-1555': ['运行上限与计时 · 可启动验收执行器', '定军山 · 运行上限与计时'],
   'phase2-1441': ['录屏迭代验收 · 可启动的三环节执行器', '长坂坡 · 三环节流式验收'],
   'phase2-demo': ['流式生产 · 实绩成本估算', '草船借箭 · 流式生产与成本估算'],
-  'phase2-cost': ['成本上限 · 收尾与人工继续', '赤壁火攻 · 成本收尾与人工继续'],
+  'phase2-cost': ['成本上限 · 收尾与人工继续', '赤壁火攻 · 成本暂停与人工继续'],
   'phase2-zero': ['零成品 · 成本不可计算', '空城计 · 零成品与估算边界'],
   'phase2-acceptance': ['验收演示 · 可启动的三环节流式执行器', '桃园结义 · 三环节流式验收'],
   'phase2-live': ['流式生产 · 实绩与成本估算', '木牛流马 · 流式生产与成本估算'],
@@ -51,27 +51,27 @@ export function withPhase2Examples(w: LocalWorkspace): LocalWorkspace {
     ['phase2-1555', '定军山 · 运行上限与计时', { maxRetries: 0, observationSize: 1000 }],
     ['phase2-1441', '长坂坡 · 三环节流式验收', { maxRetries: 0, observationSize: 1000 }],
     ['phase2-demo', '草船借箭 · 流式生产与成本估算', { maxRetries: 1, observationSize: 1000 }],
-    ['phase2-cost', '赤壁火攻 · 成本收尾与人工继续', { costLimitCents: 432, maxRetries: 1, reminderRatio: 60, observationSize: 1000 }],
+    ['phase2-cost', '赤壁火攻 · 成本暂停与人工继续', { costLimitCents: 432, maxRetries: 1, reminderRatio: 60, observationSize: 1000 }],
     ['phase2-zero', '空城计 · 零成品与估算边界', { maxRetries: 0, observationSize: 1000 }],
   ] as const) {
     if (next.executors.some(e => e.id === id)) continue;
     next = cloneExecutor(next, 'delivery-demo', { id, name, includeInput: true, includeConfiguration: true });
-    next = configureExecutor(next, id, { resource: ['phase2-1441', 'phase2-1555'].includes(id) ? 'tos://demo/acceptance/240-videos.csv' : 'tos://demo/production/inputs.csv', count: id === 'phase2-reservoir' ? 6 : ['phase2-1441', 'phase2-1555'].includes(id) ? 240 : 24, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: policy });
+    next = configureExecutor(next, id, { resource: ['phase2-1441', 'phase2-1555'].includes(id) ? 'CID://demo-acceptance-240' : 'CID://demo-production-inputs', count: id === 'phase2-reservoir' ? 6 : ['phase2-1441', 'phase2-1555'].includes(id) ? 240 : 24, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: policy });
     if (id === 'phase2-zero') next.executors.find(e => e.id === id)!.streamPolicy!.costLimitCents = undefined;
   }
   if (!next.executors.some(e => e.id === 'phase2-acceptance')) {
     next = cloneExecutor(next, 'delivery-demo', { id: 'phase2-acceptance', name: '桃园结义 · 三环节流式验收', includeInput: true, includeConfiguration: true });
-    next = configureExecutor(next, 'phase2-acceptance', { resource: 'tos://demo/acceptance/240-videos.csv', count: 240, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: { maxRetries: 0, observationSize: 1000 } });
+    next = configureExecutor(next, 'phase2-acceptance', { resource: 'CID://demo-acceptance-240', count: 240, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: { maxRetries: 0, observationSize: 1000 } });
   }
   if (!next.executors.some(e => e.id === 'phase2-live')) {
     next = cloneExecutor(next, 'delivery-demo', { id: 'phase2-live', name: '木牛流马 · 流式生产与成本估算', includeInput: true, includeConfiguration: true });
-    next = configureExecutor(next, 'phase2-live', { resource: 'tos://demo/production/10k-videos.csv', count: 10000, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: { costLimitCents: 80000, maxRetries: 1, observationSize: 1000 } });
+    next = configureExecutor(next, 'phase2-live', { resource: 'CID://demo-production-10k', count: 10000, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: { costLimitCents: 80000, maxRetries: 1, observationSize: 1000 } });
   }
   // Explicit synthetic observation scenarios; the existing ready-to-run demos remain untouched.
   for (const [id, name] of [['phase2-time-basic', '借东风 · 整批时间预估'], ['phase2-time-features', '木牛流马 · 资源特征时间预估']] as const) {
     if (next.executors.some(executor => executor.id === id)) continue;
     next = cloneExecutor(next, 'delivery-demo', { id, name, includeInput: true, includeConfiguration: true });
-    next = configureExecutor(next, id, { resource: 'tos://demo/time/10k-inputs.csv', count: 10000, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: { maxRetries: 0, observationSize: 100 } });
+    next = configureExecutor(next, id, { resource: 'CID://demo-time-10k', count: 10000, resourceType: 'video', settings: executorSettings(), runMode: 'stream', streamPolicy: { maxRetries: 0, observationSize: 100 } });
     const executor = next.executors.find(item => item.id === id)!;
     const s = executor.stream = newStreamRun(executor.runtime!.batchIds.length);
     executor.runtime!.started = true; executor.runtime!.state = 'paused';
@@ -96,5 +96,16 @@ export function withPhase2Examples(w: LocalWorkspace): LocalWorkspace {
       { label: '长视频（1至5分钟）', productShare: .5, segments: minutes.map(value => ({ outputs: 100, activeMs: value * 120000 })) },
     ] };
   }
-  return refreshPhase2ExampleNames(next);
+  next = cloneWorkspace(refreshPhase2ExampleNames(next));
+  for (const e of next.executors) {
+    if (!/^phase2-/.test(e.id) || ['completed', 'ended'].includes(e.runtime?.state ?? '')) continue;
+    if (/^tos:\/\/demo\/(acceptance\/240-videos|production\/(inputs|10k-videos)|time\/10k-inputs)\.csv$/.test(e.input ?? '')) {
+      e.input = `CID://demo-${e.id}`;
+      const first = next.batches.find(b => b.id === e.runtime?.batchIds[0]); if (first) first.inputResource = e.input;
+      if (e.stream?.source) e.stream.source.totalKnown = true;
+    }
+    if (/^CID:\/\/demo-(acceptance-240|production-inputs|production-10k|time-10k|phase2-[a-z0-9-]+)$/.test(e.input ?? '')) e.cidSourceKind ??= 'ingestion';
+    if (e.name === '赤壁火攻 · 成本收尾与人工继续') e.name = '赤壁火攻 · 成本暂停与人工继续';
+  }
+  return next;
 }
