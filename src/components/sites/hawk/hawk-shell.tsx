@@ -15,11 +15,11 @@ import {
   LineChartOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Button, Popover, Segmented, Typography } from "antd";
+import { Button, Popover, Segmented } from "antd";
 import { DatabaseOutlined, ExportOutlined } from "@ant-design/icons";
 import { CLUSTER_LOAD, TASKS } from "./data/mock-projects";
 import { publicAsset } from "@/lib/demo-navigation";
-import { CURRENT_USER } from "./data/names";
+import { DemoAccountSelect, MessageCenter } from "./message-center";
 
 
 
@@ -211,9 +211,8 @@ export function HawkShell({ children }: { children: React.ReactNode }) {
               <DownOutlined style={{ fontSize: 10 }} />
             </a>
           </Popover>,
-          <Typography.Text key="user" style={{ color: "rgba(0,0,0,0.88)" }}>
-            {CURRENT_USER.account}
-          </Typography.Text>,
+          <MessageCenter key="messages" />,
+          <DemoAccountSelect key="user" />,
         ]}
         contentStyle={{ minHeight: "calc(100vh - 56px)" }}
         style={{ minHeight: "100vh" }}

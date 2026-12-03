@@ -9,12 +9,16 @@ import { DEMO_SCENARIOS, prepareDemoScenarioAsync, beginDemoScenario } from './d
 import { withPhase2Examples } from './data/phase2-examples';
 import { readWorkspace, useWorkspace, writeWorkspace, WORKSPACE_RESUME_EVENT } from './data/local-workspace';
 import { ExecutorSourceControls } from './pipeline/executor-source-controls';
+import { canViewProject } from './data/message-center';
+import { useDemoAccount } from './message-center';
 
 export function DemoLauncher() {
   const [open, setOpen] = useState(false), [error, setError] = useState('');
   const query = useSearchParams(), router = useRouter(), pending = useRef('');
   const scene = query.get('demo'), workspace = useWorkspace();
-  const executor = workspace.executors.find(e => e.id === (query.get('executorId') ?? query.get('id')));
+  const account = useDemoAccount();
+  const executor = workspace.executors.find(e => e.id === (query.get('executorId') ?? query.get('id')) &&
+    (e.projectId === undefined || canViewProject(account, workspace.projects.find(project => project.id === e.projectId))));
   const atWorkbench = usePathname().replace(/\/$/, '').endsWith('/hawk/pipeline/executor');
   useEffect(() => {
     if (!scene || pending.current === scene) return;

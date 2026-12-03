@@ -15,6 +15,8 @@ import { ProjectOtherBatches } from './project-other-batches';
 import { ProjectExecutors } from './project-executors';
 import { readPmcBridge, pmcReturnUrl } from "../data/pmc-bridge";
 import { hasBlockingBatchIssues } from '../data/batch-common';
+import { canViewProject, UNAVAILABLE } from '../data/message-center';
+import { useDemoAccount } from '../message-center';
 
 export function ProjectDetailPage() {
   const params = { id: useSearchParams().get("id") ?? "234" }; const router = useRouter(); const workspace = useWorkspace(); const projectId = Number(params.id);
@@ -23,6 +25,7 @@ export function ProjectDetailPage() {
   const bridgeRequest = bridge?.requestId;
   const activeTab = ['executors', 'others'].includes(query.get('tab') ?? '') ? query.get('tab')! : 'batches';
   const project = workspace.projects.find(row => row.id === projectId);
+  const account = useDemoAccount();
   const [editOpen, setEditOpen] = useState(false); const [executorOpen, setExecutorOpen] = useState(false);
   useEffect(() => { if (bridgeRequest) queueMicrotask(() => setExecutorOpen(true)); }, [bridgeRequest]);
   const [keyword, setKeyword] = useState(""); const [createdAt, setCreatedAt] = useState("所有时间"); const [workflow, setWorkflow] = useState<string>();
@@ -54,7 +57,7 @@ export function ProjectDetailPage() {
     { title: "创建时间", dataIndex: "createdAt", width: 180, sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), showSorterTooltip: false },
     { title: "操作", fixed: "right", width: 270, render: (_, row) => <Space size={0}>{["开始", "暂停", "启动", "结束", "重试"].map(op => <Button type="link" size="small" key={op} style={{ paddingInline: 3, fontSize: 12 }} disabled={!allowed(row, op)} onClick={() => setOperation({ ids: [row.id], op })}>{op}</Button>)}<Button type="link" size="small" style={{ paddingInline: 3, fontSize: 12 }} onClick={() => router.push(row.executorId ? "/hawk/pipeline/executor?id=" + encodeURIComponent(row.executorId) : "/hawk/project/detail/" + projectId + "/batch/" + row.id)}>详情</Button><Button type="link" size="small" style={{ paddingInline: 3, fontSize: 12 }} onClick={() => { setCloneSource(row); setBatchOpen(true); }}>克隆</Button></Space> },
   ];
-  if (!project) return <div style={{ padding: 20 }}><Card>项目不存在（本地演示数据 ID：{params.id}）</Card></div>;
+  if (!project || !canViewProject(account, project)) return <div style={{ padding: 20 }}><Card>{UNAVAILABLE}</Card></div>;
   const totalCost = workspace.batches.filter(row => row.projectId === projectId).reduce((sum, row) => sum + (Number(row.cost.replace(/[^0-9.-]/g, "")) || 0), 0);
   return <div className="hawk-project-detail" style={{ padding: 20 }}>{holder}
     <Breadcrumb style={{ marginBottom: 8 }} items={[{ title: <a onClick={() => router.push("/hawk/project")}>项目管理</a> }, { title: "项目详情" }]} />

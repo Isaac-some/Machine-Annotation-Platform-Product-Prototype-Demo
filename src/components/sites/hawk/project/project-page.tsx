@@ -9,6 +9,8 @@ import type { ColumnsType } from "antd/es/table";
 import { CREATED_AT_OPTIONS, type ProjectRow } from "../data/mock-projects";
 import { CURRENT_USER, HEROES } from "../data/names";
 import { useWorkspace, writeWorkspace, matchesCreatedAt } from "../data/local-workspace";
+import { canViewProject, DEMO_ACCOUNTS } from "../data/message-center";
+import { useDemoAccount } from "../message-center";
 
 const nameTagColor = { owner: "blue", research: "green", member: "purple" } as const;
 const members = HEROES.map(name => ({ value: name, label: name === CURRENT_USER.name ? `${name}（${CURRENT_USER.account}）` : name }));
@@ -21,6 +23,8 @@ function NameTag({ name, kind }: { name: string; kind: keyof typeof nameTagColor
 export function ProjectPage() {
   const router = useRouter();
   const workspace = useWorkspace();
+  const account = useDemoAccount();
+  const accountName = DEMO_ACCOUNTS.find(user => user.account === account)?.name ?? CURRENT_USER.name;
   const searchParams = useSearchParams();
   const [scope, setScope] = useState<"all" | "favorite">(searchParams.get("scope") === "favorite" ? "favorite" : "all");
   const [keyword, setKeyword] = useState("");
@@ -35,18 +39,18 @@ export function ProjectPage() {
   const [form] = Form.useForm<ProjectForm>();
   const allRows = workspace.projects;
   const rows = useMemo(() => {
-    let list = allRows;
+    let list = allRows.filter(row => canViewProject(account, row));
     if (scope === "favorite") list = list.filter(row => row.favorite);
     if (keyword.trim()) list = list.filter(row => row.name.includes(keyword.trim()));
     if (batch != null) list = list.filter(row => workspace.batches.some(item => item.id === batch && item.projectId === row.id));
     return list.filter(row => matchesCreatedAt(row.createdAt, createdAt));
-  }, [allRows, scope, keyword, batch, createdAt, workspace.batches]);
+  }, [account, allRows, scope, keyword, batch, createdAt, workspace.batches]);
   const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
 
   const openProject = (project?: ProjectRow) => {
     setEditing(project ?? null);
     form.resetFields();
-    form.setFieldsValue(project ? { name: project.name, notice: project.notice ?? "飞书消息", research: project.researchOwners ?? (project.researchOwner ? [project.researchOwner] : []), owner: project.owner, admins: project.participants } : { name: "", notice: "飞书消息", research: [], owner: CURRENT_USER.name, admins: [] });
+    form.setFieldsValue(project ? { name: project.name, notice: project.notice ?? "飞书消息", research: project.researchOwners ?? (project.researchOwner ? [project.researchOwner] : []), owner: project.owner, admins: project.participants } : { name: "", notice: "飞书消息", research: [], owner: accountName, admins: [] });
     setModalOpen(true);
   };
   const saveProject = async () => {

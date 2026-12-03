@@ -22,6 +22,8 @@ import { withPhase2Examples } from '../data/phase2-examples';
 import { resumeProductionForecast } from '../data/executor-resume-forecast';
 import { pmcReturnUrl } from '../data/pmc-bridge';
 import { beginDemoScenario } from '../data/executor-demo-scenarios';
+import { canViewProject, UNAVAILABLE } from '../data/message-center';
+import { DemoAccountSelect, MessageCenter, useDemoAccount } from '../message-center';
 
 const STATES = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' } as const;
 const BATCH_ACTIONS: Record<string, ExecutorAction> = { 开始: 'start', 暂停: 'pause', 启动: 'resume', 结束: 'finish-batch' };
@@ -46,10 +48,13 @@ export function ExecutorWorkbench() {
     if (next !== current) writeWorkspace(next);
   }, [showExample, example]);
   const workspace = useWorkspace();
-  const executor = workspace.executors.find(item => item.id === id);
+  const account = useDemoAccount();
+  const found = workspace.executors.find(item => item.id === id);
+  const executor = found && (found.projectId == null || canViewProject(account, workspace.projects.find(row => row.id === found.projectId))) ? found : undefined;
   const runtime = executor?.runtime;
   const awaitingDemo = Boolean(executor?.stream?.demoPlayback?.awaitingStart);
-  const [viewedBatchId, setViewedBatchId] = useState<number | null>(null);
+  const requestedBatch = query.get('batchId');
+  const [viewedBatchId, setViewedBatchId] = useState<number | null>(requestedBatch === null ? null : Number(requestedBatch));
   const [settingsOpen, setSettingsOpen] = useState(query.get('panel') === 'configuration');
   const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
   const [limitCalculatorOpen, setLimitCalculatorOpen] = useState(false);
@@ -76,8 +81,11 @@ export function ExecutorWorkbench() {
   }, [id, exists, initialized]);
 
 
-  if (!executor) return <div className="hawk-executor-empty"><Empty description="未找到本地执行器"><Button onClick={() => router.push('/hawk/pipeline')}>返回工作流列表</Button></Empty></div>;
+  const unavailable = <div className="hawk-executor-empty"><Empty description={UNAVAILABLE}><Button onClick={() => router.push('/hawk/project')}>返回项目列表</Button></Empty></div>;
+  if (!executor) return unavailable;
   const batches = executorBatches(workspace, executor);
+  if (requestedBatch !== null && !batches.some(batch => batch.id === Number(requestedBatch) &&
+    batch.executorId === executor.id && batch.projectId === executor.projectId)) return unavailable;
   const current = batches[runtime?.currentIndex ?? 0];
   const viewed = batches.find(batch => batch.id === viewedBatchId) ?? current;
   const viewedIndex = viewed ? batches.findIndex(batch => batch.id === viewed.id) : 0;
@@ -156,7 +164,7 @@ export function ExecutorWorkbench() {
 
   return <div className="hawk-executor-workbench">
     {holder}{modalHolder}
-    <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap><ExecutorCloneButton executor={executor} /><span>本地模拟 · 浏览器保存</span></Space></header>
+    <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap><ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
     {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态与末端产量，不会发起真实生产。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => { const terminal = batches.at(-1); window.location.assign(pmcReturnUrl(executor.pmcBridge!, { executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready', completed: terminal?.success ?? 0, failed: terminal?.failed ?? 0 })); }}>回传并返回项目中枢</Button>} />}
     {storageError && <Alert type="error" showIcon message={storageError} />}
     <div className="hawk-executor-layout">

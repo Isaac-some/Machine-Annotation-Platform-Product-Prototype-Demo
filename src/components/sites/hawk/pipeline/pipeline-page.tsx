@@ -24,6 +24,8 @@ import { type PipelineDraft } from "../data/mock-pipelines";
 import { ExecutorComposer, type ExecutorDraft } from "./executor-composer";
 import { saveExecutor, writeWorkspace, useWorkspace } from '../data/local-workspace';
 import { groupProjectId } from '../data/workspace-projects';
+import { canViewProject } from '../data/message-center';
+import { useDemoAccount } from '../message-center';
 
 function DraftCard({ draft, onDeleted, onEditDesc, onListed }: {
   draft: PipelineDraft;
@@ -94,7 +96,13 @@ function DraftCard({ draft, onDeleted, onEditDesc, onListed }: {
 export function PipelinePage() {
   const router = useRouter();
   const workspace = useWorkspace();
+  const account = useDemoAccount();
+  const projects = useMemo(() => workspace.projects.filter(project => canViewProject(account, project)), [account, workspace.projects]);
   const baseGroups = workspace.groups;
+  const visibleGroups = useMemo(() => baseGroups.filter(group => {
+    const projectId = groupProjectId(workspace, group);
+    return projectId === undefined || projects.some(project => project.id === projectId);
+  }), [baseGroups, projects, workspace]);
   const [keyword, setKeyword] = useState("");
   const [projectFilter, setProjectFilter] = useState<string | undefined>(undefined);
   const [modalOpen, setModalOpen] = useState(false);
@@ -107,7 +115,7 @@ export function PipelinePage() {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("createExecutor") === "1";
   });
-  const executors = workspace.executors;
+  const executors = workspace.executors.filter(executor => executor.projectId === undefined || projects.some(project => project.id === executor.projectId));
   const [msg, contextHolder] = message.useMessage();
   const [form] = Form.useForm();
 
@@ -120,8 +128,8 @@ export function PipelinePage() {
   }, []);
 
   const publishedFlows = useMemo(
-    () => baseGroups.flatMap((group) => group.drafts.filter((draft) => draft.status === "published")),
-    [baseGroups],
+    () => visibleGroups.flatMap((group) => group.drafts.filter((draft) => draft.status === "published")),
+    [visibleGroups],
   );
 
   const openExecutorComposer = (flowId?: string) => {
@@ -134,7 +142,7 @@ export function PipelinePage() {
   };
 
   const groups = useMemo(() => {
-    const all = baseGroups
+    const all = visibleGroups
       .filter((g) => g.drafts.length > 0);
     let list = all;
     if (projectFilter) list = list.filter((g) => g.project === projectFilter);
@@ -143,7 +151,7 @@ export function PipelinePage() {
       list = list.map((g) => ({ ...g, drafts: g.drafts.filter((d) => d.name.includes(k)) })).filter((g) => g.drafts.length > 0);
     }
     return list;
-  }, [baseGroups, keyword, projectFilter]);
+  }, [visibleGroups, keyword, projectFilter]);
 
   const editDesc = (id: string, description: string) => {
     writeWorkspace({ ...workspace, groups: baseGroups.map(group => ({
@@ -171,7 +179,7 @@ export function PipelinePage() {
         <Input allowClear prefix={<SearchOutlined />} placeholder="搜索 Pipeline" style={{ width: 400, maxWidth: "100%" }}
           value={keyword} onChange={(e) => setKeyword(e.target.value)} />
         <Select allowClear showSearch optionFilterProp="label" placeholder="请选择所属项目" style={{ width: 240, maxWidth: "100%" }}
-          value={projectFilter} onChange={setProjectFilter} options={baseGroups.map((g) => ({ value: g.project, label: g.project }))} />
+          value={projectFilter} onChange={setProjectFilter} options={visibleGroups.map((g) => ({ value: g.project, label: g.project }))} />
       </div>
 
       <Collapse
@@ -234,7 +242,7 @@ export function PipelinePage() {
         onCancel={() => setModalOpen(false)}
         onOk={() => {
           form.validateFields().then((values) => {
-            const project = workspace.projects.find(project => project.id === values.project);
+            const project = projects.find(project => project.id === values.project);
             if (!project) { form.setFields([{ name: 'project', errors: ['请选择有效项目'] }]); return; }
             const created: PipelineDraft = { id: 'new-' + Date.now(), name: values.title, status: 'draft', description: values.intro || null, outputs: [] };
             const exists = baseGroups.some(group => groupProjectId(workspace, group) === project.id);
@@ -256,7 +264,7 @@ export function PipelinePage() {
               allowClear
               optionFilterProp="label"
               placeholder="请选择所属项目"
-              options={workspace.projects.map(project => ({ value: project.id, label: project.name }))}
+              options={projects.map(project => ({ value: project.id, label: project.name }))}
             />
           </Form.Item>
           <Form.Item name="title" label="标题" rules={[{ required: true, message: "请输入标题" }]}>

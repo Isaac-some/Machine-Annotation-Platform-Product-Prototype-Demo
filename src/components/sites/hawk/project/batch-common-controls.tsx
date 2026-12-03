@@ -43,7 +43,7 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
           <div className="hawk-batch-failure-heading"><strong id="row-failures-title">逐条节点失败</strong><span>{batch.failureDetails?.length ?? 0} 条</span></div>
           <Typography.Paragraph type="secondary">节点列对应画布具体算子；只有可信关联才定位。</Typography.Paragraph>
           <Table size="small" pagination={false} scroll={{x:700}} rowKey={(_, index) => `${batch.id}-${index}`} dataSource={batch.failureDetails ?? []} columns={[{title:'节点',dataIndex:'nodeSeq',render:n=>{const node=batch.nodes.find(x=>x.seq===n);return node?`${n} · ${node.name}`:'无法定位';}},{title:'rowkey',dataIndex:'rowkey'},{title:'错误类别',dataIndex:'errorCode'},{title:'说明',dataIndex:'message'}]}/>
-          {!batch.failureDetails?.length && <div className="hawk-batch-failure-empty">当前没有逐条节点失败记录</div>}
+          {!batch.failureDetails?.length && <div className="hawk-batch-failure-empty">{batch.failed > 0 ? '失败记录整理中' : '当前没有逐条节点失败记录'}</div>}
         </section>
       </div>
     </Modal>

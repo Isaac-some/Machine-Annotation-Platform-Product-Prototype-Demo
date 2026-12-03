@@ -59,7 +59,7 @@ function buildProjects(): ProjectRow[] {
       name: CHAPTERS[(i * 5) % CHAPTERS.length],
       owner: HEROES[heroIdx],
       researchOwner: hasResearch ? HEROES[(heroIdx + 11) % HEROES.length] : null,
-      participants: Array.from({ length: participantCount }, (_, k) => HEROES[(heroIdx + 3 + k * 5) % HEROES.length]),
+      participants: i === 0 ? ['关羽'] : Array.from({ length: participantCount }, (_, k) => HEROES[(heroIdx + 3 + k * 5) % HEROES.length]),
       createdAt: dates[i],
       favorite: favorites.has(i),
     });

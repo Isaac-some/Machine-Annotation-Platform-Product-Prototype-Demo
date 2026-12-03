@@ -13,6 +13,8 @@ import { enableSimulation, finishStandaloneBatch } from '../data/workspace-runti
 import "./batch-detail.css";
 import { hasBlockingBatchIssues, prepareBatchRetry } from '../data/batch-common';
 import { BatchCommonControls } from './batch-common-controls';
+import { canViewProject, UNAVAILABLE } from '../data/message-center';
+import { useDemoAccount } from '../message-center';
 
 const FIELD_OPTIONS = ["dir", "tos_path", "ext", "rowkey"];
 const DEFAULT_CONFIG: BatchSystemConfig = {
@@ -46,6 +48,8 @@ export function BatchDetailPage() {
   const params = { id: query.get("id") ?? "234", batchId: query.get("batchId") ?? "" };
   const router = useRouter();
   const projectId = Number(params.id);
+  const account = useDemoAccount();
+  const project = workspace.projects.find(item => item.id === projectId);
   const demoExecutor = workspace.executors.find(item => item.id === query.get('executorId'));
   const batchId = demoExecutor?.runtime?.batchIds[Number(query.get('stage') ?? 0)] ?? Number(params.batchId);
   const showExample = query.get('example') === 'delivery';
@@ -55,9 +59,9 @@ export function BatchDetailPage() {
     if (next !== current) writeWorkspace(next);
   }, [showExample]);
   const batch = workspace.batches.find(item => item.id === batchId && item.projectId === projectId);
-  if (!batch) return <div style={{ padding: 24 }}>{query.get('demo') ? '正在准备演示数据…' : `批次不存在（本地项目：${params.id}，批次：${params.batchId}）`}</div>;
+  if (!canViewProject(account, project) || !batch) return <div style={{ padding: 24 }}>{canViewProject(account, project) && query.get('demo') ? '正在准备演示数据…' : UNAVAILABLE}</div>;
   const workbench = () => router.push('/hawk/pipeline/executor?id=' + encodeURIComponent(batch.executorId!));
-  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}`} batch={batch} projectName={workspace.projects.find(item => item.id === projectId)?.name ?? '-'}
+  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}`} batch={batch} projectName={project?.name ?? '-'}
     execution={batch.executorId ? { runMode: workspace.executors.find(e => e.id === batch.executorId)?.runMode, inputSource: batch.inputFromBatchId ? `来自本执行器 Batch ${batch.inputFromBatchId}` : '本次输入', waiting: !batch.inputResource, canAction: () => false, onAction: workbench, onEditInput: workbench, inputEditable: false } : undefined}
     onUpdate={patch => { const current = readWorkspace(); writeWorkspace({ ...current, batches: current.batches.map(item => item.id === batch.id ? { ...item, ...patch } : item) }); }}
     breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push('/hawk/project/detail/' + projectId)}>项目详情</a> }, { title: '批次详情' }]} />} /></>;
@@ -92,6 +96,16 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [alarmOpen, setAlarmOpen] = useState(query.get('panel') === 'alarm');
   const [failureDetailsOpen, setFailureDetailsOpen] = useState(query.get('panel') === 'failure');
+  const issuesRef = useRef<HTMLElement>(null);
+  const focusIssues = query.get('panel') === 'issue' && (!query.has('batchId') || Number(query.get('batchId')) === batch.id);
+  useEffect(() => {
+    if (!focusIssues) return;
+    const frame = requestAnimationFrame(() => {
+      issuesRef.current?.focus({ preventScroll: true });
+      issuesRef.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [batchId, focusIssues]);
   const [configForm] = Form.useForm<BatchSystemConfig>();
   const [costTarget, setCostTarget] = useState<"batch" | number | null>(null);
   const [inputOpen, setInputOpen] = useState(false);
@@ -239,13 +253,22 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <div className="hawk-batch-progress-links">
           <div className="hawk-batch-progress">{[[batch.success, "#52c41a"], [batch.filtered, "#faad14"], [batch.failed, "#ff4d4f"]].map(([value, color]) => <span key={color} style={{ background: color as string, width: batch.total > 0 ? Math.max(0, Number(value)) / batch.total * 100 + "%" : "0%" }} />)}</div>
           <Space size={14} className="hawk-batch-progress-tools">
-            <Button type="link" onClick={() => setFailureDetailsOpen(true)} disabled={!batch.failed && !batch.batchIssues?.length}>失败详情</Button>
+            <Button type="link" onClick={() => setFailureDetailsOpen(true)} disabled={batch.failed <= 0 && !batch.batchIssues?.length && !batch.failureDetails?.length}>失败详情</Button>
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
           </Space>
         </div>
         <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title)).map(action => action.title === "结束" ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
       </div>
     </div>
+    {(batch.batchIssues?.length || batch.failed > 0 || batch.failureDetails?.length || focusIssues) ? <section ref={issuesRef} tabIndex={-1} className="hawk-batch-issues-summary" aria-label="批次异常">
+      <strong>批次异常</strong>
+      {batch.batchIssues?.map(issue => <Alert key={issue.code} showIcon type={issue.blocking === false ? 'warning' : 'error'} message={issue.title} description={issue.message} />)}
+      {batch.failed > 0 && <Alert showIcon type="warning" message={`${n(batch.failed)} 条数据处理失败`}
+        description={batch.failureDetails?.length
+          ? '失败记录已就绪。查看失败详情，确认失败原因后再处理。'
+          : '失败记录整理中。稍后打开失败详情查看逐条记录。'} />}
+      {batch.failed <= 0 && !batch.batchIssues?.length && <p>{batch.failureDetails?.length ? '已有失败记录可查，请打开失败详情查看。' : '当前没有待处理异常。'}</p>}
+    </section> : null}
     <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen} detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen} />
     <div className="hawk-batch-graph" ref={graphRef} onPointerDown={event => {
       if ((event.target as HTMLElement).closest("button, a, .hawk-batch-minimap")) return;
