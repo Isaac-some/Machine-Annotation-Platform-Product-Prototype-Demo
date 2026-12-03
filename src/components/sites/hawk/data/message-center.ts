@@ -3,6 +3,7 @@ import type { BatchRow } from './mock-batches';
 import type { ProjectRow } from './mock-projects';
 import { CURRENT_USER } from './names';
 import type { ExportJob } from './delivery';
+import { evaluateAlarm, newAlarm } from './batch-common';
 
 export const DEMO_ACCOUNTS = [
   { name: CURRENT_USER.name, account: 'liubei', label: '刘备 · 负责人视角' },
@@ -120,7 +121,21 @@ export function withMessageExamples(workspace: LocalWorkspace): LocalWorkspace {
   return { ...workspace, projects, executors: [...workspace.executors, executor], batches: [...workspace.batches, ...exampleBatches] };
 }
 
+const alarmExampleStart = exampleTime('10:17');
+const alarmExampleTimeline = [20, 50, 80].reduce((alarm, level, index) =>
+  evaluateAlarm(alarm, level, true, alarmExampleStart + index * 20_000), newAlarm());
+const alarmExample = evaluateAlarm(alarmExampleTimeline, 80, true, alarmExampleStart + 60_000);
+const previousExampleTimes = [exampleTime('10:08'), exampleTime('10:14'), exampleTime('10:18')];
+
 export function withAsyncNoticeExamples(workspace: LocalWorkspace): LocalWorkspace {
+  const alarmBatch = workspace.batches.find(row => row.id === 5801 && row.projectId === 234);
+  const alarm = alarmBatch?.alarmDemo;
+  const wasThreeAlertExample = alarm?.highestSent === 80 && alarm.pending === 0 && alarm.windowUntil === undefined &&
+    alarm.sent.length === 3 && alarm.sent.every(({ level, at }, index) => level === [20, 50, 80][index] && at === previousExampleTimes[index]);
+  if (alarmBatch && (!alarm || wasThreeAlertExample)) {
+    const batches = workspace.batches.map(row => row === alarmBatch ? { ...row, alarmDemo: alarmExample } : row);
+    workspace = { ...workspace, batches };
+  }
   const batch = workspace.batches.find(row => row.id === 5887 && row.executorId === executorId);
   if (!batch || workspace.exportJobs?.some(job => job.requestId === 'notification-demo-export')) return workspace;
   const at = exampleTime('10:24');
@@ -133,8 +148,5 @@ export function withAsyncNoticeExamples(workspace: LocalWorkspace): LocalWorkspa
     status: 'failed', phase: 'writing', progress: 80, error,
     attempts: [{ startedAt: exampleTime('10:23'), finishedAt: at, error }],
   };
-  const sent = [20, 50, 80].map((level, index) => ({ level, at: exampleTime(['10:08', '10:14', '10:18'][index]) }));
-  const batches = workspace.batches.map(row => row.id === 5801 && !row.alarmDemo
-    ? { ...row, alarmDemo: { highestSent: 80, pending: 0, sent } } : row);
-  return { ...workspace, batches, exportJobs: [...(workspace.exportJobs ?? []), job] };
+  return { ...workspace, exportJobs: [...(workspace.exportJobs ?? []), job] };
 }

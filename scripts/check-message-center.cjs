@@ -18,7 +18,7 @@ async function check() {
     };
 
     await page.goto(base + '/hawk/project/');
-    await bell(6).click();
+    await bell(4).click();
     await message(/文件互传服务暂不可用/).waitFor();
     assert.equal(await message(/缺少 rowkey|条数据处理失败|详细记录整理中/).count(), 0);
     await filter('平台').click();
@@ -27,9 +27,10 @@ async function check() {
     await filter('项目').click();
     await message(/项目有批次运行耗时待核查/).click();
     await page.waitForURL(/detail.*id=234/);
-    await bell(4).click();
+    await bell(2).click();
     await filter('批次').click();
-    for (const threshold of [20, 50, 80]) await message(new RegExp(`达到 ${threshold}% 告警档`)).waitFor();
+    await message(/达到 80% 告警档/).waitFor();
+    assert.equal(await message(/达到 (20|50)% 告警档/).count(), 0);
     await message(/达到 80% 告警档/).click();
     await page.waitForURL(/batchId=5801/);
     await issue.getByText(/失败记录整理中/).waitFor();
@@ -41,7 +42,7 @@ async function check() {
     await dialog.waitFor({ state: 'hidden' });
 
     await page.reload();
-    await bell(3).click();
+    await bell(1).click();
     await message(/批次导出失败/).click();
     await page.waitForURL(/executor.*batchId=5887.*panel=export-record/);
     const exportHistory = page.getByRole('dialog', { name: '批次导出记录' });
@@ -53,7 +54,7 @@ async function check() {
     await exportHistory.getByRole('button', { name: '下载文件', exact: true }).waitFor();
     await exportHistory.locator('.ant-drawer-close').click();
     await exportHistory.waitFor({ state: 'hidden' });
-    await bell(2).click();
+    await bell(0).click();
     await page.getByText('已恢复', { exact: true }).waitFor();
     assert.equal(await message(/批次导出失败/).locator('time').getAttribute('datetime'), '2026-12-03T02:24:00.000Z');
     await message(/批次导出失败/).click();
@@ -90,9 +91,9 @@ async function check() {
 
     await page.goto(base + '/hawk/project/');
     await choose(/刘备/);
-    await bell(2).waitFor();
+    await bell(0).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
-    await bell(2).click();
+    await bell(0).click();
     const panel = page.getByRole('region', { name: '消息盒子' });
     await panel.waitFor();
     const box = await panel.boundingBox();
