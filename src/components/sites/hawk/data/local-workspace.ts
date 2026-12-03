@@ -6,7 +6,7 @@ import { BATCHES, type BatchRow } from './mock-batches';
 import type { TrialInstance } from './trial-instances';
 import type { ExecutorSettings } from './executor-settings';
 import { normalizeProjectAssociations } from './workspace-projects';
-import { withMessageExamples } from './message-center';
+import { withAsyncNoticeExamples, withMessageExamples } from './message-center';
 import type { DeliveryMode, ExportJob } from './delivery';
 import type { StreamPolicy, StreamRun } from './executor-streaming';
 
@@ -47,12 +47,13 @@ export const WORKSPACE_RESUME_EVENT = 'hawk-workspace-runtime-resume';
 const DATABASE_NAME = 'annotation-demo.workspace.v2';
 const LEGACY_DATABASE_NAME = 'annotation-demo.workspace.v1';
 const RESULT_STORE = 'batch-results';
-const initialWorkspace = (): LocalWorkspace => withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES });
+const initialWorkspace = (): LocalWorkspace => withAsyncNoticeExamples(withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES }));
 function decodeWorkspace(raw: string): LocalWorkspace {
   const parsed = JSON.parse(raw) as Partial<LocalWorkspace> | null;
   parsed?.executors?.forEach(normalizeExecutorTarget);
   return normalizeProjectAssociations(parsed && Array.isArray(parsed.groups) && Array.isArray(parsed.executors)
-    ? withMessageExamples({ ...initialWorkspace(), ...parsed }) : initialWorkspace());
+    ? withAsyncNoticeExamples(withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES, ...parsed }))
+    : initialWorkspace());
 }
 const serverSnapshot = initialWorkspace();
 let workspaceCache: LocalWorkspace | undefined;

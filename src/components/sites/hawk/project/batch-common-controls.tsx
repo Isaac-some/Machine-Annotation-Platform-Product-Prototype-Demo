@@ -15,7 +15,11 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
   const [retry, setRetry] = useState(false), [node, setNode] = useState(batch.nodes[0]?.seq), [error, setError] = useState('');
   const [ratio, setRatio] = useState<number | null>(20), [clock, setClock] = useState(0);
   const alarm = batch.alarmDemo ?? newAlarm();
-  const updateAlarm = (delta: number) => { const now = clock + delta; setClock(now); onUpdate({ alarmDemo: evaluateAlarm(alarm, ratio ?? 0, true, now) }); };
+  const updateAlarm = (delta: number) => {
+    const now = Math.max(clock, Date.now(), (alarm.windowUntil ?? 0) - 60_000) + delta;
+    setClock(now);
+    onUpdate({ alarmDemo: evaluateAlarm(alarm, ratio ?? 0, true, now) });
+  };
   const canPrioritizeRetry = !batch.executorId && ['已暂停', '部分失败'].includes(batch.status) && batch.failed > 0 && !batch.finish && (!batch.retryTask || batch.retryTask.phase === 'done');
   return <>
     {batch.retryTask && <div className="hawk-batch-retry-status"><Alert type={batch.retryTask.phase === 'done' ? 'success' : 'info'} showIcon message={batch.retryTask.phase === 'preparing' ? '扫描准备完整输入中，rowkey 标记不代表可以即时重试' : batch.retryTask.phase === 'retrying' ? '失败数据优先处理，尚未开始的数据保持等待' : `失败补救完成 ${batch.retryTask.recovered} 条；可继续处理尚未开始的数据`} />{batch.retryTask.phase === 'preparing' && <Progress percent={batch.retryTask.preparation} />}</div>}

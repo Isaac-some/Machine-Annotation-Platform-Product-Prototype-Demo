@@ -1,6 +1,7 @@
 'use client';
 
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useRouter } from '@/lib/demo-navigation';
 import { useRef, useState } from 'react';
 import { Alert, Button, ConfigProvider, Drawer, Dropdown, Empty, Modal, Progress, Radio, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import { CalendarOutlined, CheckOutlined, DatabaseOutlined, DownOutlined, DownloadOutlined, ExportOutlined, HistoryOutlined, OrderedListOutlined, StopOutlined, UnorderedListOutlined } from '@ant-design/icons';
@@ -10,7 +11,8 @@ import zhCN from 'antd/locale/zh_CN';
 import 'dayjs/locale/zh-cn';
 import { ExportDateTimePicker } from './export-date-time-picker';
 import { deliveredWindow, latestDeliveredEnd } from '../data/export-window';
-import { CURRENT_USER } from '../data/names';
+import { DEMO_ACCOUNTS } from '../data/message-center';
+import { useDemoAccount } from '../message-center';
 import './delivery.css';
 import './settings-dialog.css';
 
@@ -91,8 +93,13 @@ function ExportTimeline({ jobs, firstResultAt, now, range }: { jobs: ExportJob[]
 
 export function DeliveryControls({ batchId, executorId }: { batchId?: number; executorId?: string }) {
   const query = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
   const workspace = useWorkspace(), [msg, holder] = message.useMessage();
-  const [open, setOpen] = useState(query.get('panel') === 'export'), [historyOpen, setHistoryOpen] = useState(false);
+  const account = useDemoAccount();
+  const [open, setOpen] = useState(query.get('panel') === 'export');
+  const [focusedExport, setFocusedExport] = useState(batchId !== undefined && query.get('panel') === 'export-record' && Number(query.get('batchId')) === batchId ? query.get('exportId') : null);
+  const [historyOpen, setHistoryOpen] = useState(Boolean(focusedExport));
   const [selectedId, setSelectedId] = useState<number | undefined>(batchId);
   const [scope, setScope] = useState<'all' | 'time'>('all');
   const [endAtNow, setEndAtNow] = useState(false);
@@ -104,6 +111,16 @@ export function DeliveryControls({ batchId, executorId }: { batchId?: number; ex
   const candidates = batchId !== undefined ? workspace.batches.filter(item => item.id === batchId) : ids.map(id => workspace.batches.find(item => item.id === id)).filter(item => item !== undefined);
   const selected = candidates.find(item => item.id === selectedId);
   const jobs = (workspace.exportJobs ?? []).filter(item => batchId !== undefined ? item.batchId === batchId : item.executorId === executorId).toReversed();
+  const historyJobs = focusedExport ? jobs.filter(job => job.id === focusedExport) : jobs;
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    if (focusedExport) {
+      const params = new URLSearchParams(query);
+      params.delete('panel');
+      params.delete('exportId');
+      router.replace(`${pathname.replace(/\/$/, '')}/?${params}`, { scroll: false });
+    }
+  };
   const range: ExportRange = scope === 'all' ? { kind: 'all' } : { kind: 'interval', start: start ?? NaN, end: end ?? NaN };
   const selectedJobs = jobs.filter(job => job.batchId === selectedId && job.status === 'succeeded');
   const firstResultAt = (selected?.results ?? []).reduce((first, row) => Math.min(first, row.completedAt), anchor);
@@ -119,12 +136,13 @@ export function DeliveryControls({ batchId, executorId }: { batchId?: number; ex
     if (submitting.current || selectedId === undefined) return;
     submitting.current = true;
     try {
-      writeWorkspace(createExportJob(readWorkspace(), { requestId: requestId.current, batchId: selectedId, range, sorted, actor: `${CURRENT_USER.name}（${CURRENT_USER.account}）` }));
+      const user = DEMO_ACCOUNTS.find(user => user.account === account)!;
+      writeWorkspace(createExportJob(readWorkspace(), { requestId: requestId.current, batchId: selectedId, range, sorted, actor: `${user.name}（${user.account}）` }));
       setOpen(false); msg.success('导出任务已创建，可在导出记录中查看进度');
     } catch (issue) { setError(issue instanceof Error ? issue.message : '本地保存失败，请重试'); }
     finally { submitting.current = false; }
   };
-  return <>{holder}<div className="hawk-delivery-actions"><Button aria-label={batchId !== undefined ? '导出' : '导出结果'} type={batchId !== undefined ? 'link' : 'default'} icon={<ExportOutlined />} onClick={show}>{batchId !== undefined ? '导出' : '导出结果'}</Button><Button aria-label={batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`} type={batchId !== undefined ? 'link' : 'default'} icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>{batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`}</Button></div>
+  return <>{holder}<div className="hawk-delivery-actions"><Button aria-label={batchId !== undefined ? '导出' : '导出结果'} type={batchId !== undefined ? 'link' : 'default'} icon={<ExportOutlined />} onClick={show}>{batchId !== undefined ? '导出' : '导出结果'}</Button><Button aria-label={batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`} type={batchId !== undefined ? 'link' : 'default'} icon={<HistoryOutlined />} onClick={() => { setFocusedExport(null); setHistoryOpen(true); }}>{batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`}</Button></div>
     <Modal title={<div className="hawk-settings-heading"><span>导出处理结果</span><p>选择本次交付的结果范围与文件顺序</p></div>} open={open} centered width={680} className="hawk-settings-modal hawk-export-modal" okText="生成交付文件" cancelText="取消" onCancel={() => setOpen(false)} onOk={submit} okButtonProps={{ disabled: Boolean(validation) || !count }}>
       <div className="hawk-export-form">
         <section className="hawk-settings-section hawk-export-origin">
@@ -160,10 +178,10 @@ export function DeliveryControls({ batchId, executorId }: { batchId?: number; ex
         {!validation && selected?.results !== undefined && !count && <Alert type="info" message="所选范围内暂无可导出的成功结果。" />}
       </div>
     </Modal>
-    <Drawer title={batchId !== undefined ? '批次导出记录' : '执行器导出记录'} open={historyOpen} onClose={() => setHistoryOpen(false)} width={880} className="hawk-export-history">
+    <Drawer title={batchId !== undefined ? '批次导出记录' : '执行器导出记录'} open={historyOpen} onClose={closeHistory} width={880} className="hawk-export-history">
       <p className="hawk-export-help">保留每次导出的范围与结果快照。重新下载不新增记录；重试只生成文件。</p>
-      {!jobs.length && <Empty description="暂无导出记录" />}
-      {jobs.map(job => <article className="hawk-export-record" key={job.id}>
+      {!historyJobs.length && <Empty description={focusedExport ? '该导出记录已失效' : '暂无导出记录'} />}
+      {historyJobs.map(job => <article className="hawk-export-record" key={job.id}>
         <header><div><strong>{job.batchName}</strong><Tag>{job.intermediate ? '中间结果' : '最终结果'}</Tag><JobStatus job={job} /></div><JobActions job={job} onError={text => msg.error(text)} /></header>
         <p>{rangeLabel(job.range)}</p>
         <div className="hawk-export-record-meta"><span>{job.id} · 批次 {job.batchId}{job.step > 0 ? ` · 第 ${job.step} 步` : ''}</span><span>{job.members.length} 条 · {job.sorted ? '按输入顺序' : '不排序'} · {job.trigger === 'finish' ? '结束生成' : '主动导出'}</span><span>快照：{beijingTime(job.snapshotAt)}（北京时间）</span><span>发起人：{job.actor}{job.executorId ? ` · 执行器 ${job.executorId}` : ''}</span></div>

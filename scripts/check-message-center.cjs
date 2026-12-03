@@ -18,17 +18,19 @@ async function check() {
     };
 
     await page.goto(base + '/hawk/project/');
-    await bell(5).click();
-    await page.getByText('部分批次的导出等待时间延长', { exact: true }).waitFor();
+    await bell(6).click();
+    await message(/文件互传服务暂不可用/).waitFor();
+    assert.equal(await message(/缺少 rowkey|条数据处理失败|详细记录整理中/).count(), 0);
     await filter('平台').click();
-    await message(/导出等待时间延长/).click();
-    await page.getByText(/已提交的导出仍在排队/).waitFor();
+    await message(/文件互传服务暂不可用/).click();
+    await page.getByText(/请等服务恢复/).waitFor();
     await filter('项目').click();
-    await message(/项目有批次待复核/).click();
+    await message(/项目有批次运行耗时待核查/).click();
     await page.waitForURL(/detail.*id=234/);
-    await bell(3).click();
+    await bell(4).click();
     await filter('批次').click();
-    await message(/详细记录整理中/).click();
+    for (const threshold of [20, 50, 80]) await message(new RegExp(`达到 ${threshold}% 告警档`)).waitFor();
+    await message(/达到 80% 告警档/).click();
     await page.waitForURL(/batchId=5801/);
     await issue.getByText(/失败记录整理中/).waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '批次异常');
@@ -39,12 +41,26 @@ async function check() {
     await dialog.waitFor({ state: 'hidden' });
 
     await page.reload();
+    await bell(3).click();
+    await message(/批次导出失败/).click();
+    await page.waitForURL(/executor.*batchId=5887.*panel=export-record/);
+    const exportHistory = page.getByRole('dialog', { name: '批次导出记录' });
+    await exportHistory.getByText('生成交付文件时有输出字段读不到。请核对输出字段和节点产出，再重试导出。', { exact: true }).waitFor();
+    assert.equal(await exportHistory.locator('.hawk-export-record').count(), 1);
+    await exportHistory.getByRole('button', { name: '重试导出', exact: true }).click();
+    await exportHistory.getByText('导出成功', { exact: true }).waitFor();
+    await page.reload();
+    await exportHistory.getByRole('button', { name: '下载文件', exact: true }).waitFor();
+    await exportHistory.locator('.ant-drawer-close').click();
+    await exportHistory.waitFor({ state: 'hidden' });
     await bell(2).click();
-    await message(/执行器批次有 3 条数据处理失败/).click();
-    await page.waitForURL(/executor.*batchId=5887/);
-    await issue.getByText(/失败记录已就绪/).waitFor();
+    await page.getByText('已恢复', { exact: true }).waitFor();
+    assert.equal(await message(/批次导出失败/).locator('time').getAttribute('datetime'), '2026-12-03T02:24:00.000Z');
+    await message(/批次导出失败/).click();
+    await exportHistory.getByRole('button', { name: '下载文件', exact: true }).waitFor();
+    await exportHistory.locator('.ant-drawer-close').click();
+    await exportHistory.waitFor({ state: 'hidden' });
     assert.equal(await page.getByRole('button', { name: /查看第2步/ }).getAttribute('aria-current'), 'step');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '批次异常');
     await page.getByRole('button', { name: '失败详情', exact: true }).click();
     await dialog.getByText('demo-format-3', { exact: true }).waitFor();
     await dialog.locator('button.ant-modal-close').click();
@@ -53,14 +69,14 @@ async function check() {
     await choose(/关羽/);
     await issue.getByText(/失败记录已就绪/).waitFor();
     await bell(2).click();
-    await message(/项目有批次待复核/).waitFor();
-    assert.equal(await message(/执行器批次有 3 条数据处理失败/).count(), 0);
+    await message(/项目有批次运行耗时待核查/).waitFor();
+    assert.equal(await message(/批次导出失败/).count(), 0);
 
     await page.goto(base + '/hawk/project/');
     await choose(/张飞/);
     await bell(1).click();
-    await message(/导出等待时间延长/).waitFor();
-    assert.equal(await message(/批次无法开始/).count(), 0);
+    await message(/文件互传服务暂不可用/).waitFor();
+    assert.equal(await message(/批次导出失败/).count(), 0);
     const restrictedPaths = [
       '/hawk/project/detail/?id=234',
       '/hawk/project/batch/?id=234&batchId=5799&panel=issue',
@@ -74,14 +90,14 @@ async function check() {
 
     await page.goto(base + '/hawk/project/');
     await choose(/刘备/);
-    await bell(1).waitFor();
+    await bell(2).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
-    await bell(1).click();
+    await bell(2).click();
     const panel = page.getByRole('region', { name: '消息盒子' });
     await panel.waitFor();
     const box = await panel.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
-    await message(/批次无法开始/).click();
+    await page.goto(base + '/hawk/project/batch/?id=234&batchId=5799');
     await issue.getByText('输入资源缺少必需表头', { exact: true }).waitFor();
     console.log('Message levels, deep links, audience isolation, read state and mobile panel passed.');
   } finally {

@@ -6,6 +6,7 @@ import { Badge, Button, Empty, Popover, Segmented, Select, Tag } from 'antd';
 import { useRouter } from '@/lib/demo-navigation';
 import { useWorkspace } from './data/local-workspace';
 import { DEFAULT_ACCOUNT, DEMO_ACCOUNTS, visibleNotices, type AccountId } from './data/message-center';
+import { beijingTime } from './data/delivery';
 import './message-center.css';
 
 const ACCOUNT_KEY = 'hawk.demo-account';
@@ -75,14 +76,14 @@ export function MessageCenter() {
           }}>
             <span className="hawk-message-meta">
               <Tag color={notice.scope === 'batch' ? 'gold' : notice.scope === 'project' ? 'cyan' : 'default'}>{FILTERS.find(item => item.value === notice.scope)?.label}</Tag>
-              <span>{context}</span><time>{notice.time}</time>
+              <span>{context}</span><time dateTime={new Date(notice.at).toISOString()} title={beijingTime(notice.at) + '（北京时间）'}>{beijingTime(notice.at).slice(0, 16)}</time>
             </span>
             <span className="hawk-message-subject">
               {!read.has(notice.id) && <Badge status="processing" text={<span className="hawk-message-sr">未读</span>} />}
               <strong>{notice.title}</strong><RightOutlined rotate={expanded === notice.id ? 90 : 0} />
             </span>
           </button>
-          <p className="hawk-message-detail">{href || expanded === notice.id ? notice.detail : null}</p>
+          <p className="hawk-message-detail">{notice.status && <Tag color={notice.status === '已恢复' ? 'success' : 'default'}>{notice.status}</Tag>}{href || expanded === notice.id ? notice.detail : null}</p>
         </article>)}
       </div>
     </section>}>

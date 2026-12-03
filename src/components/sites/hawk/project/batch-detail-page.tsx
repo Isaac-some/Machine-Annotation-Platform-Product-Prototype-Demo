@@ -61,7 +61,7 @@ export function BatchDetailPage() {
   const batch = workspace.batches.find(item => item.id === batchId && item.projectId === projectId);
   if (!canViewProject(account, project) || !batch) return <div style={{ padding: 24 }}>{canViewProject(account, project) && query.get('demo') ? '正在准备演示数据…' : UNAVAILABLE}</div>;
   const workbench = () => router.push('/hawk/pipeline/executor?id=' + encodeURIComponent(batch.executorId!));
-  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}`} batch={batch} projectName={project?.name ?? '-'}
+  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}:${query.get('exportId')}`} batch={batch} projectName={project?.name ?? '-'}
     execution={batch.executorId ? { runMode: workspace.executors.find(e => e.id === batch.executorId)?.runMode, inputSource: batch.inputFromBatchId ? `来自本执行器 Batch ${batch.inputFromBatchId}` : '本次输入', waiting: !batch.inputResource, canAction: () => false, onAction: workbench, onEditInput: workbench, inputEditable: false } : undefined}
     onUpdate={patch => { const current = readWorkspace(); writeWorkspace({ ...current, batches: current.batches.map(item => item.id === batch.id ? { ...item, ...patch } : item) }); }}
     breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push('/hawk/project/detail/' + projectId)}>项目详情</a> }, { title: '批次详情' }]} />} /></>;
