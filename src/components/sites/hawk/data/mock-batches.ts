@@ -43,8 +43,13 @@ export interface BatchNode {
   cost: string; // ¥ - / ¥ 0.35
 }
 
+export type NodeSpeedConfig = { qps?: number; concurrency?: number };
+
 export interface BatchRow {
+  nodeSpeedSettings?: Record<number, NodeSpeedConfig>;
   retryTask?: BatchRetry;
+  demoScanStep?: number;
+  demoFinishFailure?: boolean;
   alarmDemo?: AlarmState;
   alarmEnabled?: boolean;
   alarmChannels?: Record<string, string>;
@@ -76,6 +81,7 @@ export interface BatchRow {
   outputFields?: string[];
   systemConfig?: BatchSystemConfig;
   deliveryResource?: string;
+  demoArtifactFiles?: Partial<Record<'failed' | 'filtered', { name: string; text: string }>>;
   costResources?: BatchResourceUsage[];
   nodeCostResources?: Record<number, BatchResourceUsage[]>;
   executorId?: string;

@@ -22,7 +22,19 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
   };
   const canPrioritizeRetry = !batch.executorId && ['已暂停', '部分失败'].includes(batch.status) && batch.failed > 0 && !batch.finish && (!batch.retryTask || batch.retryTask.phase === 'done');
   return <>
-    {batch.retryTask && <div className="hawk-batch-retry-status"><Alert type={batch.retryTask.phase === 'done' ? 'success' : 'info'} showIcon message={batch.retryTask.phase === 'preparing' ? '扫描准备完整输入中，rowkey 标记不代表可以即时重试' : batch.retryTask.phase === 'retrying' ? '失败数据优先处理，尚未开始的数据保持等待' : `失败补救完成 ${batch.retryTask.recovered} 条；可继续处理尚未开始的数据`} />{batch.retryTask.phase === 'preparing' && <Progress percent={batch.retryTask.preparation} />}</div>}
+    {batch.retryTask && <div className="hawk-batch-retry-status" aria-live="polite">
+      {batch.retryTask.phase === 'preparing' ? <>
+        <strong>重试准备 · 扫描中</strong>
+        <Progress percent={batch.retryTask.preparation} size="small" status="active"
+          aria-label={`扫描进度 ${batch.retryTask.preparation}%`} />
+        {batch.total > 0 && <span>{Math.floor(batch.total * batch.retryTask.preparation / 100).toLocaleString()} / {batch.total.toLocaleString()} 条</span>}
+        <Button type="link" size="small" onClick={() => {
+          const current = readWorkspace().batches.find(row => row.id === batch.id);
+          if (current?.retryTask?.phase === 'preparing') onUpdate({ retryTask: undefined });
+        }}>取消扫描</Button>
+      </> : batch.retryTask.phase === 'retrying' ? <strong>扫描完成，重试中</strong> :
+        <strong>失败补救完成 · 恢复 {batch.retryTask.recovered} 条</strong>}
+    </div>}
     <Modal title="梯度告警规则与窗口演示" width={680} open={alarmOpen} onCancel={() => onAlarmOpenChange(false)} footer={<Button onClick={() => onAlarmOpenChange(false)}>关闭</Button>}>
       <Space wrap><span>失败率梯度告警</span><Switch checked={batch.alarmEnabled !== false} onChange={alarmEnabled => onUpdate({ alarmEnabled })} /><Typography.Text type="secondary">与开始 / 结束通知独立</Typography.Text></Space>
       <Typography.Paragraph style={{ marginTop: 16 }}>默认处理量达到总量 10% 后起报；可改条数或百分比。失败率 20% 为飞书消息，50% / 80% 为飞书加急；默认不短信或电话。同批每档最多一次，最多三次。</Typography.Paragraph>

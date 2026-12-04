@@ -149,10 +149,16 @@ export function advanceBatchFinish(workspace: LocalWorkspace, batch: BatchRow, n
       return true;
     }
     const job = appendExportJob(workspace, { requestId: `finish-${batch.id}-${finish.requestedAt}`, batchId: batch.id, range: { kind: 'all' }, sorted: finish.mode === 'sorted', trigger: 'finish' }, now);
+    if (batch.demoFinishFailure && !workspace.exportJobs?.some(item => item.batchId === batch.id && item.id !== job.id && item.trigger === 'finish')) job.simulateFailure = true;
     finish.exportId = job.id; finish.phase = 'exporting'; return false;
   }
   if (finish.phase === 'exporting') {
     const job = workspace.exportJobs?.find(item => item.id === finish.exportId);
+    if (job?.status === 'failed' && !batch.executorId) {
+      batch.finish = undefined;
+      batch.status = '已完成';
+      return true;
+    }
     if (job?.status !== 'succeeded') return false;
     finish.phase = 'done'; batch.status = '已导出'; batch.deliveryResource = job.resource;
   }

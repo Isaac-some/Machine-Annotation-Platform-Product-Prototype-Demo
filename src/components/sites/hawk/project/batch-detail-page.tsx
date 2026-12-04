@@ -5,12 +5,14 @@ import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/lib/demo-navigation";
 import { Alert, Breadcrumb, Button, Divider, Form, Input, InputNumber, message, Modal, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
 import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, StopOutlined } from "@ant-design/icons";
-import { NODE_STATUS, STATUS_PILL, type BatchNode, type BatchRow, type BatchStatus, type BatchSystemConfig } from "../data/mock-batches";
+import { NODE_STATUS, STATUS_PILL, type BatchNode, type BatchRow, type BatchStatus, type BatchSystemConfig, type NodeSpeedConfig } from "../data/mock-batches";
 import { readWorkspace, useWorkspace, writeWorkspace } from "../data/local-workspace";
 import { BatchDeliveryStatus, DeliveryControls, FinishControl, downloadDelivery } from './delivery-controls';
+import { batchExperienceScenario, seedBatchExperience } from '../data/batch-experience-demos';
 import { withDeliveryExamples } from '../data/delivery-examples';
 import { enableSimulation, finishStandaloneBatch } from '../data/workspace-runtime';
 import "./batch-detail.css";
+import { NodeThroughputDrawer } from "./node-throughput";
 import { hasBlockingBatchIssues, prepareBatchRetry } from '../data/batch-common';
 import { BatchCommonControls } from './batch-common-controls';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
@@ -53,15 +55,32 @@ export function BatchDetailPage() {
   const demoExecutor = workspace.executors.find(item => item.id === query.get('executorId'));
   const batchId = demoExecutor?.runtime?.batchIds[Number(query.get('stage') ?? 0)] ?? Number(params.batchId);
   const showExample = query.get('example') === 'delivery';
+  const scenario = projectId === 234 ? batchExperienceScenario(query.get('example'), batchId) : undefined;
+  const permitted = canViewProject(account, project);
+  const [prepared, setPrepared] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {
+    if (!scenario || !permitted) return;
+    let current = true;
+    const workspace = readWorkspace();
+    const seeded = seedBatchExperience(workspace, scenario);
+    const preparation = seeded === workspace ? Promise.resolve(true) : writeWorkspace(seeded);
+    void preparation.then(saved => {
+      if (current) (saved ? setPrepared : setFailed)(scenario);
+    }).catch(() => { if (current) setFailed(scenario); });
+    return () => { current = false; };
+  }, [scenario, permitted]);
   useEffect(() => {
     if (!showExample) return;
     const current = readWorkspace(), next = withDeliveryExamples(current);
     if (next !== current) writeWorkspace(next);
   }, [showExample]);
   const batch = workspace.batches.find(item => item.id === batchId && item.projectId === projectId);
-  if (!canViewProject(account, project) || !batch) return <div style={{ padding: 24 }}>{canViewProject(account, project) && query.get('demo') ? '正在准备演示数据…' : UNAVAILABLE}</div>;
+  if (permitted && scenario && prepared !== scenario) return <Alert showIcon type={failed === scenario ? 'error' : 'info'}
+    message={failed === scenario ? '演示数据准备失败，请刷新重试' : '正在准备演示数据…'} />;
+  if (!permitted || !batch) return <div style={{ padding: 24 }}>{canViewProject(account, project) && query.get('demo') ? '正在准备演示数据…' : UNAVAILABLE}</div>;
   const workbench = () => router.push('/hawk/pipeline/executor?id=' + encodeURIComponent(batch.executorId!));
-  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}:${query.get('exportId')}`} batch={batch} projectName={project?.name ?? '-'}
+  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}:${query.get('exportId')}:${query.get('nodes')}`} batch={batch} projectName={project?.name ?? '-'}
     execution={batch.executorId ? { runMode: workspace.executors.find(e => e.id === batch.executorId)?.runMode, inputSource: batch.inputFromBatchId ? `来自本执行器 Batch ${batch.inputFromBatchId}` : '本次输入', waiting: !batch.inputResource, canAction: () => false, onAction: workbench, onEditInput: workbench, inputEditable: false } : undefined}
     onUpdate={patch => { const current = readWorkspace(); writeWorkspace({ ...current, batches: current.batches.map(item => item.id === batch.id ? { ...item, ...patch } : item) }); }}
     breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push('/hawk/project/detail/' + projectId)}>项目详情</a> }, { title: '批次详情' }]} />} /></>;
@@ -92,20 +111,17 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const [msg, contextHolder] = message.useMessage();
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [draftFields, setDraftFields] = useState<Array<string | undefined>>([]);
+  const [throughputOpen, setThroughputOpen] = useState(query.get('panel') === 'throughput');
+  const [longDemoSettings, setLongDemoSettings] = useState<Record<number, NodeSpeedConfig>>();
+  const throughputDemo = query.get('example') === 'throughput';
+  const longThroughputDemo = throughputDemo && query.get('nodes') === '20' && batch.nodes.length >= 4;
   const [configOpen, setConfigOpen] = useState(query.get('panel') === 'config');
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [alarmOpen, setAlarmOpen] = useState(query.get('panel') === 'alarm');
-  const [failureDetailsOpen, setFailureDetailsOpen] = useState(query.get('panel') === 'failure');
-  const issuesRef = useRef<HTMLElement>(null);
-  const focusIssues = query.get('panel') === 'issue' && (!query.has('batchId') || Number(query.get('batchId')) === batch.id);
-  useEffect(() => {
-    if (!focusIssues) return;
-    const frame = requestAnimationFrame(() => {
-      issuesRef.current?.focus({ preventScroll: true });
-      issuesRef.current?.scrollIntoView({ block: 'nearest' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [batchId, focusIssues]);
+  const [failureDetailsOpen, setFailureDetailsOpen] = useState(() =>
+    query.get('panel') === 'failure' || (query.get('panel') === 'issue' &&
+      (!query.has('batchId') || Number(query.get('batchId')) === batch.id))
+  );
   const [configForm] = Form.useForm<BatchSystemConfig>();
   const [costTarget, setCostTarget] = useState<"batch" | number | null>(null);
   const [inputOpen, setInputOpen] = useState(false);
@@ -208,6 +224,14 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     if (execution) { execution.onAction(action); return; }
     try {
       if (action === '结束') { writeWorkspace(finishStandaloneBatch(readWorkspace(), batch.id)); return; }
+      if (action === '重试' && (batch.status === '已暂停' || batch.status === '部分失败')) {
+        const current = readWorkspace();
+        const latest = current.batches.find(row => row.id === batch.id);
+        if (!latest?.nodes.length) { msg.warning('没有可重试的节点'); return; }
+        const target = prepareBatchRetry(latest, latest.nodes[0].seq);
+        writeWorkspace({ ...current, batches: current.batches.map(row => row.id === target.id ? target : row) });
+        return;
+      }
       if ((action === '开始' || action === '启动') && hasBlockingBatchIssues(batch)) { msg.error('请先修复批次总体问题并重新校验'); return; }
       const target = { ...batch, nodes: batch.nodes.map(node => ({ ...node, status: action === '暂停' && node.status !== '已完成' ? '已暂停' as const : node.status })), status, updatedAt: new Date().toISOString() };
       if (action === '开始' || action === '启动' || action === '重试') {
@@ -222,7 +246,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     { title: "暂停", icon: <PauseCircleOutlined />, enabled: batch.status === "运行中", status: "已暂停" },
     { title: "启动", icon: <PlayCircleOutlined />, enabled: batch.status === "已暂停" && !hasBlockingBatchIssues(batch), status: "运行中" },
     { title: "结束", icon: <StopOutlined />, enabled: !batch.finish && ["运行中", "已暂停", "部分失败", "已完成"].includes(batch.status), status: "已结束" },
-    { title: "重试", icon: <RedoOutlined />, enabled: !batch.finish && ["部分失败", "已结束"].includes(batch.status), status: "运行中" },
+    { title: "重试", icon: <RedoOutlined />, enabled: !batch.finish && (!batch.retryTask || batch.retryTask.phase === "done") && ["已暂停", "部分失败", "已结束"].includes(batch.status) && batch.failed > 0, status: "运行中" },
   ] as const;
   const costNode = typeof costTarget === "number" ? batch.nodes.find(node => node.seq === costTarget) : undefined;
   const costRows = typeof costTarget === "number" ? batch.nodeCostResources?.[costTarget] ?? [] : batch.costResources ?? [];
@@ -260,21 +284,14 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title)).map(action => action.title === "结束" ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
       </div>
     </div>
-    {(batch.batchIssues?.length || batch.failed > 0 || batch.failureDetails?.length || focusIssues) ? <section ref={issuesRef} tabIndex={-1} className="hawk-batch-issues-summary" aria-label="批次异常">
-      <strong>批次异常</strong>
-      {batch.batchIssues?.map(issue => <Alert key={issue.code} showIcon type={issue.blocking === false ? 'warning' : 'error'} message={issue.title} description={issue.message} />)}
-      {batch.failed > 0 && <Alert showIcon type="warning" message={`${n(batch.failed)} 条数据处理失败`}
-        description={batch.failureDetails?.length
-          ? '失败记录已就绪。查看失败详情，确认失败原因后再处理。'
-          : '失败记录整理中。稍后打开失败详情查看逐条记录。'} />}
-      {batch.failed <= 0 && !batch.batchIssues?.length && <p>{batch.failureDetails?.length ? '已有失败记录可查，请打开失败详情查看。' : '当前没有待处理异常。'}</p>}
-    </section> : null}
     <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen} detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen} />
     <div className="hawk-batch-graph" ref={graphRef} onPointerDown={event => {
       if ((event.target as HTMLElement).closest("button, a, .hawk-batch-minimap")) return;
       drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: offset.x, offsetY: offset.y }; event.currentTarget.setPointerCapture(event.pointerId);
     }} onPointerMove={event => { const current = drag.current; if (current?.pointerId === event.pointerId) setOffset({ x: current.offsetX + event.clientX - current.x, y: current.offsetY + event.clientY - current.y }); }} onPointerUp={event => { drag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { drag.current = null; }}>
       <Popover title={null} trigger="click" placement="bottomLeft" content={<div className="hawk-batch-info">{info.map(([label, value]) => <div key={label}><span>{label}</span><span>{value}</span></div>)}</div>}><Button className="hawk-batch-info-button">批次信息 <CaretRightOutlined /></Button></Popover>
+      {!execution && <Button className="hawk-batch-throughput-button" disabled={!batch.nodes.length}
+        onClick={() => setThroughputOpen(true)}>节点运行详情</Button>}
       {!batch.nodes.length && <div className="hawk-batch-graph-empty">此发布版本仅保留摘要，暂无节点快照</div>}
       <div className="hawk-batch-scene" style={{ width: graphWidth, height: graphHeight, transform: "translate(" + offset.x + "px," + offset.y + "px) scale(" + scale + ")" }}>
         <svg className="hawk-batch-edges" width={graphWidth} height={graphHeight}>{batch.nodes.slice(0, -1).map((node, index) => {
@@ -295,6 +312,19 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       <div className="hawk-batch-resource-delivery"><span>交付文件</span><Typography.Text ellipsis={{ tooltip: batch.deliveryResource }}>{batch.deliveryResource || "-"}</Typography.Text>{batch.deliveryResource && <><Button aria-label="复制交付资源" type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(batch.deliveryResource!)} /><Tooltip title="下载交付文件；旧资源仅提供原有元数据"><Button aria-label="下载交付文件" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("delivery")} /></Tooltip></>}<DeliveryControls batchId={batch.id} /></div>
     </div>
     <BatchDeliveryStatus batchId={batch.id} />
+    {throughputOpen && <NodeThroughputDrawer
+      batch={longThroughputDemo ? { ...batch, nodeSpeedSettings: longDemoSettings } : batch}
+      demo={throughputDemo} longDemo={longThroughputDemo}
+      onSave={nodeSpeedSettings => {
+        if (longThroughputDemo) {
+          setLongDemoSettings(nodeSpeedSettings);
+          msg.success('已应用演示配置');
+          return true;
+        }
+        if (!updateBatch({ nodeSpeedSettings })) return false;
+        msg.success('节点配置已保存到本机');
+        return true;
+      }} onClose={() => setThroughputOpen(false)} />}
     <Modal title="输出字段" open={fieldsOpen} width={560} okText="保 存" cancelText="取 消" onCancel={() => setFieldsOpen(false)} onOk={() => { if (draftFields.some(value => !value)) { msg.warning("请选择输出字段或删除空行"); return; } if (!updateBatch({ outputFields: draftFields as string[] })) return; setFieldsOpen(false); msg.success("输出字段已保存到本机"); }}>
       <Typography.Text type="secondary">共 {draftFields.length} 项</Typography.Text>
       <div className="hawk-batch-fields">{draftFields.map((field, index) => <div key={index}><Select aria-label={"输出字段 " + (index + 1)} showSearch value={field} placeholder="请选择输出字段" options={availableFields.filter(value => value === field || !draftFields.includes(value)).map(value => ({ value, label: value }))} onChange={value => setDraftFields(previous => previous.map((item, i) => i === index ? value : item))} /><Button aria-label={"删除输出字段 " + (index + 1)} danger type="text" icon={<DeleteOutlined />} onClick={() => setDraftFields(previous => previous.filter((_, i) => i !== index))} /></div>)}</div>

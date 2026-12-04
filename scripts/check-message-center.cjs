@@ -11,7 +11,7 @@ async function check() {
     const bell = count => page.getByRole('button', { name: `消息盒子，${count} 条未读`, exact: true });
     const message = name => page.getByRole('button', { name });
     const filter = name => page.locator('.hawk-message-center .ant-segmented-item-label').getByText(name, { exact: true });
-    const issue = page.getByRole('region', { name: '批次异常' });
+    const issue = page.getByRole('dialog', { name: '失败&被过滤记录' });
     const choose = async name => {
       await page.getByRole('combobox', { name: '演示账号' }).locator('xpath=ancestor::div[contains(@class,"ant-select")][last()]').click();
       await page.getByRole('option', { name }).click();
@@ -34,14 +34,13 @@ async function check() {
     await message(/达到 80% 告警档/).click();
     await page.waitForURL(/batchId=5801/);
     await issue.getByText(/失败记录整理中/).waitFor();
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '批次异常');
-    await page.getByRole('button', { name: '失败详情', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByText('失败记录整理中', { exact: true }).waitFor();
     await dialog.locator('button.ant-modal-close').click();
     await dialog.waitFor({ state: 'hidden' });
 
     await page.reload();
+    await issue.locator('button.ant-modal-close').click();
     await bell(1).click();
     await message(/批次导出失败/).click();
     await page.waitForURL(/executor.*batchId=5887.*panel=export-record/);
@@ -68,7 +67,9 @@ async function check() {
     await dialog.waitFor({ state: 'hidden' });
 
     await choose(/关羽/);
-    await issue.getByText(/失败记录已就绪/).waitFor();
+    await page.getByRole('button', { name: '失败详情', exact: true }).click();
+    await issue.getByText('demo-format-3', { exact: true }).waitFor();
+    await issue.locator('button.ant-modal-close').click();
     await bell(2).click();
     await message(/项目有批次运行耗时待核查/).waitFor();
     assert.equal(await message(/批次导出失败/).count(), 0);
@@ -99,6 +100,7 @@ async function check() {
     const box = await panel.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
     await page.goto(base + '/hawk/project/batch/?id=234&batchId=5799');
+    await page.getByRole('button', { name: '失败详情', exact: true }).click();
     await issue.getByText('输入资源缺少必需表头', { exact: true }).waitFor();
     console.log('Message levels, deep links, audience isolation, read state and mobile panel passed.');
   } finally {

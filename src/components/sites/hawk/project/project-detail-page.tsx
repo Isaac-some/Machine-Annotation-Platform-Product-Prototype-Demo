@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/lib/demo-navigation";
 import { Breadcrumb, Button, Card, Descriptions, Input, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
-import { DatabaseOutlined, EyeOutlined, InfoCircleOutlined, PlusOutlined, ReloadOutlined, StarFilled, StarOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { DatabaseOutlined, DownloadOutlined, EyeOutlined, InfoCircleOutlined, PlusOutlined, ReloadOutlined, StarFilled, StarOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { CREATED_AT_OPTIONS } from "../data/mock-projects";
 import { BATCH_STATUS_COLOR, WORKFLOW_OPTIONS, type BatchRow } from "../data/mock-batches";
@@ -17,19 +17,44 @@ import { readPmcBridge, pmcReturnUrl } from "../data/pmc-bridge";
 import { hasBlockingBatchIssues } from '../data/batch-common';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
+import { batchArtifacts, isDownloadable } from '../data/batch-artifacts';
+import { DOWNLOAD_BATCH_IDS } from '../data/batch-experience-demos';
+import { withBatchDownloadExamples } from '../data/batch-download-examples';
+import { BatchArtifactMenu, BatchDownloadDrawer } from './batch-downloads';
 
 export function ProjectDetailPage() {
-  const params = { id: useSearchParams().get("id") ?? "234" }; const router = useRouter(); const workspace = useWorkspace(); const projectId = Number(params.id);
   const query = useSearchParams();
+  const projectId = Number(query.get('id') ?? '234');
+  const example = query.get('example');
+  const panel = projectId === 234 && (
+    example === 'downloads' && ['single-download', 'batch-download'].includes(query.get('panel') ?? '') ||
+    example === 'workflow-inputs' && query.get('panel') === 'create'
+  ) ? query.get('panel') : null;
+  return <ProjectDetailContent key={`${projectId}:${panel}`} projectId={projectId} panel={panel} />;
+}
+
+function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: string | null }) {
+  const query = useSearchParams(), router = useRouter(), workspace = useWorkspace();
+  const account = useDemoAccount();
+  const project = workspace.projects.find(row => row.id === projectId);
+  const permitted = canViewProject(account, project);
+  const showDownloadExample = query.get('example') === 'downloads';
+  useEffect(() => {
+    if (!showDownloadExample || projectId !== 234 || !permitted) return;
+    const current = readWorkspace();
+    const next = withBatchDownloadExamples(current);
+    if (next !== current) writeWorkspace(next);
+  }, [projectId, permitted, showDownloadExample]);
   const bridge = readPmcBridge(query);
   const bridgeRequest = bridge?.requestId;
   const activeTab = ['executors', 'others'].includes(query.get('tab') ?? '') ? query.get('tab')! : 'batches';
-  const project = workspace.projects.find(row => row.id === projectId);
-  const account = useDemoAccount();
   const [editOpen, setEditOpen] = useState(false); const [executorOpen, setExecutorOpen] = useState(false);
   useEffect(() => { if (bridgeRequest) queueMicrotask(() => setExecutorOpen(true)); }, [bridgeRequest]);
-  const [keyword, setKeyword] = useState(""); const [createdAt, setCreatedAt] = useState("所有时间"); const [workflow, setWorkflow] = useState<string>();
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]); const [batchOpen, setBatchOpen] = useState(false); const [cloneSource, setCloneSource] = useState<BatchRow>();
+  const [keyword, setKeyword] = useState(panel === 'single-download' ? String(DOWNLOAD_BATCH_IDS[0]) : ""); const [createdAt, setCreatedAt] = useState("所有时间"); const [workflow, setWorkflow] = useState<string>();
+  const [statusFilter, setStatusFilter] = useState<BatchRow["status"]>();
+  const [selectingBatches, setSelectingBatches] = useState(panel === 'batch-download');
+  const [downloadOpen, setDownloadOpen] = useState(panel === 'batch-download');
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>(panel === 'batch-download' ? DOWNLOAD_BATCH_IDS : []); const [batchOpen, setBatchOpen] = useState(panel === 'create'); const [cloneSource, setCloneSource] = useState<BatchRow>();
   const [resourceOpen, setResourceOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [costOpen, setCostOpen] = useState(false); const [costBatch, setCostBatch] = useState<BatchRow>();
   const [operation, setOperation] = useState<{ ids: number[]; op: string } | null>(null); const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(10);
   const [msg, holder] = message.useMessage();
@@ -43,7 +68,11 @@ export function ProjectDetailPage() {
       }
     } catch { msg.error('项目关联保存失败，请检查浏览器存储空间'); }
   }, [projectId, msg]);
-  const rows = useMemo(() => workspace.batches.filter(row => !row.executorId && row.projectId === projectId && (!keyword.trim() || String(row.id).includes(keyword.trim()) || row.name.includes(keyword.trim())) && (!workflow || row.workflow === workflow) && matchesCreatedAt(row.createdAt, createdAt)), [workspace.batches, projectId, keyword, workflow, createdAt]);
+  const rows = useMemo(() => workspace.batches.filter(row => !row.executorId && row.projectId === projectId && (!keyword.trim() || String(row.id).includes(keyword.trim()) || row.name.includes(keyword.trim())) && (!workflow || row.workflow === workflow) && (!statusFilter || row.status === statusFilter) && matchesCreatedAt(row.createdAt, createdAt)), [workspace.batches, projectId, keyword, workflow, statusFilter, createdAt]);
+  const projectRows = workspace.batches.filter(row => row.projectId === projectId && !row.executorId);
+  const downloadRows = projectRows.filter(row => selectedRowKeys.includes(row.id))
+    .map(row => ({ id: row.id, name: row.name, files: batchArtifacts(row, workspace.exportJobs ?? []) }));
+  const canDownloadSelected = downloadRows.some(row => row.files.some(isDownloadable));
   const allowed = (row: BatchRow, op: string) => !row.executorId && (op === "开始" ? row.status === "初始化" && !hasBlockingBatchIssues(row) : op === "暂停" ? row.status === "运行中" : op === "启动" ? row.status === "已暂停" && !hasBlockingBatchIssues(row) : op === "结束" ? ["运行中", "已暂停"].includes(row.status) : row.status === "部分失败");
   const numeric = (value: number) => value.toLocaleString();
   const columns: ColumnsType<BatchRow> = [
@@ -55,7 +84,7 @@ export function ProjectDetailPage() {
     { title: "处理进度", dataIndex: "progress", width: 110, render: (value: number) => String(value) + "%" },
     { title: "预估成本", dataIndex: "cost", width: 110, render: (value: string, row) => <Space size={2}><Button type="text" size="small" icon={<EyeOutlined />} onClick={() => { setCostBatch(row); setCostOpen(true); }} />{value}</Space> },
     { title: "创建时间", dataIndex: "createdAt", width: 180, sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), showSorterTooltip: false },
-    { title: "操作", fixed: "right", width: 270, render: (_, row) => <Space size={0}>{["开始", "暂停", "启动", "结束", "重试"].map(op => <Button type="link" size="small" key={op} style={{ paddingInline: 3, fontSize: 12 }} disabled={!allowed(row, op)} onClick={() => setOperation({ ids: [row.id], op })}>{op}</Button>)}<Button type="link" size="small" style={{ paddingInline: 3, fontSize: 12 }} onClick={() => router.push(row.executorId ? "/hawk/pipeline/executor?id=" + encodeURIComponent(row.executorId) : "/hawk/project/detail/" + projectId + "/batch/" + row.id)}>详情</Button><Button type="link" size="small" style={{ paddingInline: 3, fontSize: 12 }} onClick={() => { setCloneSource(row); setBatchOpen(true); }}>克隆</Button></Space> },
+    { title: "操作", fixed: "right", width: 320, render: (_, row) => <Space size={0}>{["开始", "暂停", "启动", "结束", "重试"].map(op => <Button type="link" size="small" key={op} style={{ paddingInline: 3, fontSize: 12 }} disabled={!allowed(row, op)} onClick={() => setOperation({ ids: [row.id], op })}>{op}</Button>)}<Button type="link" size="small" style={{ paddingInline: 3, fontSize: 12 }} onClick={() => router.push(row.executorId ? "/hawk/pipeline/executor?id=" + encodeURIComponent(row.executorId) : "/hawk/project/detail/" + projectId + "/batch/" + row.id)}>详情</Button><Button type="link" size="small" style={{ paddingInline: 3, fontSize: 12 }} onClick={() => { setCloneSource(row); setBatchOpen(true); }}>克隆</Button><BatchArtifactMenu batchName={row.name} files={batchArtifacts(row, workspace.exportJobs ?? [])} initialOpen={panel === 'single-download' && row.id === DOWNLOAD_BATCH_IDS[0]} /></Space> },
   ];
   if (!project || !canViewProject(account, project)) return <div style={{ padding: 20 }}><Card>{UNAVAILABLE}</Card></div>;
   const totalCost = workspace.batches.filter(row => row.projectId === projectId).reduce((sum, row) => sum + (Number(row.cost.replace(/[^0-9.-]/g, "")) || 0), 0);
@@ -67,15 +96,18 @@ export function ProjectDetailPage() {
       <Descriptions column={3} size="small"><Descriptions.Item label="项目名称">{project.name}</Descriptions.Item><Descriptions.Item label="项目负责人"><Tag color="blue">{project.owner}</Tag></Descriptions.Item><Descriptions.Item label="项目研发负责人">{(project.researchOwners ?? (project.researchOwner ? [project.researchOwner] : [])).map(name => <Tag color="green" key={name}>{name}</Tag>)}{!project.researchOwner && !project.researchOwners?.length && "-"}</Descriptions.Item><Descriptions.Item label="项目参与者">{project.participants.length ? project.participants.map(name => <Tag color="purple" key={name}>{name}</Tag>) : "-"}</Descriptions.Item><Descriptions.Item label="创建时间">{project.createdAt}</Descriptions.Item><Descriptions.Item label="项目预估金额"><Space size={4}><Tooltip title="按供应商参考价及当前已记录用量估算"><InfoCircleOutlined style={{ color: "#1677ff" }} /></Tooltip><strong>¥ {totalCost.toFixed(2)}</strong><EyeOutlined /><Button type="link" size="small" onClick={() => { setCostBatch(undefined); setCostOpen(true); }}>查看详情</Button></Space></Descriptions.Item></Descriptions>
     </Card>
     <Card variant="borderless" style={{ marginTop: 14, background: "#f5f9ff", border: "1px solid #d8e7fb" }} styles={{ body: { padding: "14px 18px" } }}><div style={{ display: "flex", alignItems: "center", gap: 16 }}><div style={{ border: "1px solid #b8c9de", borderRadius: 8, width: 44, height: 44, display: "grid", placeItems: "center" }}><DatabaseOutlined style={{ fontSize: 24, color: "#1677ff" }} /></div><div style={{ flex: 1 }}><Typography.Title level={5} style={{ margin: 0 }}>资源信息录入</Typography.Title><Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>交付研发可以为项目录入资源信息，配置物料类型、批次关联和字段映射</Typography.Paragraph></div><Space><Button onClick={() => setHistoryOpen(true)}>查看记录</Button><Button type="primary" icon={<PlusOutlined />} onClick={() => setResourceOpen(true)}>资源信息录入</Button></Space></div></Card>
-    <Card variant="borderless" style={{ marginTop: 16 }} tabList={[{ key: 'batches', tab: '批次列表' }, { key: 'executors', tab: '执行器' }, { key: 'others', tab: '其他批次' }]} activeTabKey={activeTab} onTabChange={key => { setSelectedRowKeys([]); router.replace(`/hawk/project/detail/${projectId}?tab=${key}`, { scroll: false }); }} tabBarExtraContent={<Space><Button type="primary" icon={<ThunderboltOutlined />} onClick={() => setExecutorOpen(true)}>新建执行器</Button><Button type="primary" icon={<PlusOutlined />} onClick={() => { setCloneSource(undefined); setBatchOpen(true); }}>新增批次</Button></Space>}>
+    <Card variant="borderless" style={{ marginTop: 16 }} tabList={[{ key: 'batches', tab: '批次列表' }, { key: 'executors', tab: '执行器' }, { key: 'others', tab: '其他批次' }]} activeTabKey={activeTab} onTabChange={key => { setDownloadOpen(false); setSelectingBatches(false); setSelectedRowKeys([]); router.replace(`/hawk/project/detail/${projectId}?tab=${key}`, { scroll: false }); }} tabBarExtraContent={<Space><Button type="primary" icon={<ThunderboltOutlined />} onClick={() => setExecutorOpen(true)}>新建执行器</Button><Button type="primary" icon={<PlusOutlined />} onClick={() => { setCloneSource(undefined); setBatchOpen(true); }}>新增批次</Button></Space>}>
       {activeTab === 'others' ? <ProjectOtherBatches projectId={projectId} /> : activeTab === 'executors' ? <ProjectExecutors projectId={projectId} /> : <>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}><Space size={8}><span>关键词：</span><Input allowClear placeholder="批次ID/名称" style={{ width: 200 }} value={keyword} onChange={event => { setKeyword(event.target.value); setPage(1); }} /></Space><Space size={8}><span>创建时间：</span><Select value={createdAt} onChange={value => { setCreatedAt(value); setPage(1); }} style={{ width: 130 }} options={CREATED_AT_OPTIONS.map(value => ({ value }))} /></Space><Space size={8}><span>工作流：</span><Select allowClear placeholder="请选择工作流" style={{ width: 200 }} value={workflow} onChange={value => { setWorkflow(value); setPage(1); }} options={Array.from(new Set([...WORKFLOW_OPTIONS, ...workspace.batches.filter(row => row.projectId === projectId).map(row => row.workflow)])).map(value => ({ value }))} /></Space><Button disabled={!selectedRowKeys.length} onClick={() => setOperation({ ids: selectedRowKeys.map(Number), op: "暂停" })}>批量操作</Button><span style={{ flex: 1 }} /><Button onClick={() => { setKeyword(""); setCreatedAt("所有时间"); setWorkflow(undefined); setPage(1); }}>重 置</Button><Button type="primary" onClick={() => setPage(1)}>查 询</Button><Button icon={<ReloadOutlined />} onClick={() => { setSelectedRowKeys([]); setPage(1); }}>刷新</Button></div>
-      <Table<BatchRow> rowKey="id" columns={columns} dataSource={rows} size="middle" rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys, getCheckboxProps: row => ({ disabled: Boolean(row.executorId) }) }} pagination={{ total: rows.length, current: Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize))), pageSize, showTotal: (total, range) => "第 " + range[0] + "-" + range[1] + " 条/总共 " + total + " 条", showSizeChanger: true, pageSizeOptions: [10, 20, 50], onChange: (nextPage, nextSize) => { setPage(nextSize === pageSize ? nextPage : 1); setPageSize(nextSize); } }} scroll={{ x: 1850 }} />
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}><Space size={8}><span>关键词：</span><Input allowClear placeholder="批次ID/名称" style={{ width: 170 }} value={keyword} onChange={event => { setKeyword(event.target.value); setSelectedRowKeys([]); setPage(1); }} /></Space><Space size={8}><span>创建时间：</span><Select value={createdAt} onChange={value => { setCreatedAt(value); setSelectedRowKeys([]); setPage(1); }} style={{ width: 130 }} options={CREATED_AT_OPTIONS.map(value => ({ value }))} /></Space><Space size={8}><span>工作流：</span><Select allowClear placeholder="请选择工作流" style={{ width: 165 }} value={workflow} onChange={value => { setWorkflow(value); setSelectedRowKeys([]); setPage(1); }} options={Array.from(new Set([...WORKFLOW_OPTIONS, ...workspace.batches.filter(row => row.projectId === projectId).map(row => row.workflow)])).map(value => ({ value }))} /></Space><Select aria-label="批次状态" allowClear placeholder="全部批次状态" style={{ width: 124 }} value={statusFilter} onChange={value => { setStatusFilter(value); setSelectedRowKeys([]); setPage(1); }} options={Object.keys(BATCH_STATUS_COLOR).map(value => ({ value }))} /><Space size={8}>{selectingBatches
+        ? <><Button disabled={!selectedRowKeys.length} onClick={() => setOperation({ ids: selectedRowKeys.map(Number), op: "暂停" })}>批量操作</Button><Button aria-label="退出多选" onClick={() => { setSelectingBatches(false); setSelectedRowKeys([]); }}>取消</Button></>
+        : <Button onClick={() => setSelectingBatches(true)}>批量操作</Button>}{downloadRows.length > 0 && <Tooltip title={canDownloadSelected ? undefined : "所选批次暂无可下载文件"}><span><Button type="primary" icon={<DownloadOutlined />} disabled={!canDownloadSelected} onClick={() => setDownloadOpen(true)}>批量下载</Button></span></Tooltip>}</Space><span style={{ flex: 1 }} /><Button onClick={() => { setKeyword(""); setCreatedAt("所有时间"); setWorkflow(undefined); setStatusFilter(undefined); setSelectedRowKeys([]); setPage(1); }}>重 置</Button><Button type="primary" onClick={() => setPage(1)}>查 询</Button><Button icon={<ReloadOutlined />} onClick={() => { setSelectedRowKeys([]); setPage(1); }}>刷新</Button></div>
+      <Table<BatchRow> rowKey="id" columns={columns} dataSource={rows} size="middle" rowSelection={selectingBatches ? { selectedRowKeys, onChange: setSelectedRowKeys, preserveSelectedRowKeys: true } : undefined} pagination={{ total: rows.length, current: Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize))), pageSize, showTotal: (total, range) => "第 " + range[0] + "-" + range[1] + " 条/总共 " + total + " 条", showSizeChanger: true, pageSizeOptions: [10, 20, 50], onChange: (nextPage, nextSize) => { setPage(nextSize === pageSize ? nextPage : 1); setPageSize(nextSize); } }} scroll={{ x: 1900 }} />
       </>}
     </Card>
+    {downloadOpen && downloadRows.length > 0 && <BatchDownloadDrawer rows={downloadRows} onClose={() => setDownloadOpen(false)} />}
     <ProjectEditDialog project={project} open={editOpen} onClose={() => setEditOpen(false)} />
     <ExecutorComposer open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
-    <BatchCreateDialog key={cloneSource?.id ?? "create"} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
+    <BatchCreateDialog key={cloneSource?.id ?? "create"} demo={panel === 'create'} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
     <CostDialog project={project} batch={costBatch} open={costOpen} onClose={() => setCostOpen(false)} />
     <ResourceDialogs projectId={projectId} open={resourceOpen} historyOpen={historyOpen} onClose={() => setResourceOpen(false)} onHistoryClose={() => setHistoryOpen(false)} />
     <BatchOperationDialog operation={operation} onClose={() => setOperation(null)} onSaved={() => { setSelectedRowKeys([]); setOperation(null); }} />

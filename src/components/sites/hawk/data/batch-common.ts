@@ -24,7 +24,7 @@ export function prepareBatchRetry(batch: BatchRow, fromNode: number): BatchRow {
 /** Only synthetic counts are recovered; successful results and normal filters are never re-run. */
 export function tickBatchRetry(batch: BatchRow): void {
   const task = batch.retryTask; if (!task || task.phase === 'done') return;
-  if (task.phase === 'preparing') { task.preparation = Math.min(100, task.preparation + 25); if (task.preparation === 100) task.phase = 'retrying'; return; }
+  if (task.phase === 'preparing') { task.preparation = Math.min(100, task.preparation + (batch.demoScanStep ?? 25)); if (task.preparation === 100) task.phase = 'retrying'; return; }
   const n = Math.min(task.remaining, Math.max(1, Math.ceil(task.remaining / 2)));
   batch.failed -= n; batch.success += n; task.remaining -= n; task.recovered += n;
   batch.nodes.forEach(node => { if (node.seq >= task.fromNode && node.status !== '已完成') node.status = task.remaining ? '处理中' : '已完成'; });

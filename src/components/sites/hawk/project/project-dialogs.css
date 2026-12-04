@@ -1,3 +1,5 @@
 .hawk-batch-workflow .ant-form-item-label>label{display:flex;width:100%}
 .hawk-batch-workflow-label{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:1;min-width:0}
 .hawk-batch-workflow-label>.ant-btn{position:static;flex:none}
+
+.hawk-batch-input-fields { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: -12px 0 20px; color: #475569; background: #f6faff; border: 1px solid #e4eefc; border-radius: 6px; }

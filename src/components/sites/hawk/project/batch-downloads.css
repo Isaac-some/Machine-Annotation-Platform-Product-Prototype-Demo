@@ -1,0 +1,25 @@
+.hawk-artifact-trigger.ant-btn { padding-inline: 3px; font-size: 12px; }
+.hawk-artifact-trigger .anticon { font-size: 9px; }
+.hawk-artifact-menu .ant-popover-inner { padding: 6px; border: 1px solid #e8edf4; }
+.hawk-artifact-menu-body { width: 314px; max-width: calc(100vw - 40px); max-height: min(340px, 52vh); overflow-y: auto; }
+.hawk-artifact-menu-body section + section { border-top: 1px solid #eef1f5; }
+.hawk-artifact-menu-label { padding: 6px 8px 2px; color: #667085; font-size: 12px; }
+.hawk-artifact-menu-item { display: flex; align-items: center; gap: 6px; min-height: 34px; padding-inline: 8px 4px; border-radius: 5px; }
+.hawk-artifact-menu-item:hover, .hawk-artifact-menu-item:focus-within { background: #f0f7ff; }
+.hawk-artifact-file-name, .hawk-download-file > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hawk-artifact-file-name { flex: 1; }
+.hawk-download-intro { margin: 0 0 18px; color: #536175; }
+.hawk-download-table-scroll { border: 1px solid #e7edf5; border-radius: 8px; overflow: auto; }
+.hawk-download-table { width: 100%; min-width: 730px; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.hawk-download-table th, .hawk-download-table td { padding: 12px; border-bottom: 1px solid #edf0f5; }
+.hawk-download-table th:first-child { width: 25%; }
+.hawk-download-table thead th { background: #f6f8fb; font-weight: 600; white-space: nowrap; }
+.hawk-download-table tbody tr:last-child > * { border-bottom: 0; }
+.hawk-download-batch, .hawk-download-file { display: flex; align-items: center; gap: 8px; }
+.hawk-download-batch > span { min-width: 0; overflow-wrap: anywhere; }
+.hawk-download-batch small { display: block; margin-top: 2px; font-weight: 400; color: #667085; }
+.hawk-download-file { min-height: 31px; cursor: pointer; }
+.hawk-download-unavailable { color: #667085; font-size: 13px; }
+.hawk-download-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 8px; }
+.hawk-download-file.ant-checkbox-wrapper { display: flex; gap: 0; }
+.hawk-download-file-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

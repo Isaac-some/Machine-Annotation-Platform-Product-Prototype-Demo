@@ -70,6 +70,7 @@ export function BatchDeliveryStatus({ batchId }: { batchId: number }) {
       <div><JobStatus job={job} /><span>{job.trigger === 'finish' ? '结束生成' : '主动导出'} · {job.members.length} 条 · {job.sorted ? '有序' : '不排序'}</span><JobActions job={job} onError={text => msg.error(text)} /></div>
       {job.status === 'generating' && <Progress percent={job.progress} size="small" status="active" aria-label={`导出进度 ${job.progress}%`} />}
       {job.error && job.status === 'failed' && <p role="alert">{job.error}；只重试文件生成，不重新处理数据。</p>}
+      {batch?.demoFinishFailure && job.trigger === 'finish' && job.status === 'failed' && <p>飞书通知预览（演示） · 交付文件生成失败，批次已恢复为「已完成」。</p>}
     </section>)}
   </>;
 }

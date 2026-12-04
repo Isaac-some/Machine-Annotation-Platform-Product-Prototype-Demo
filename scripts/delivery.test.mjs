@@ -193,3 +193,19 @@ test('legacy inclusive export windows continue without re-exporting their endpoi
   assert.deepEqual(D.selectResults(fixture().batches[0], { kind: 'interval', start: boundary, end: now }, now).map(row => row.id), ['d']);
   assert.equal(EW.deliveredWindow({ ...job, range: { kind: 'all' } }, time('08:00:00')).end, now + 1);
 });
+
+test('failed standalone finish releases the batch and leaves the failed export available', () => {
+  let work = W.finishStandaloneBatch(fixture(), 1, now);
+  work = W.tickWorkspace(work, now + 1000);
+  const job = work.exportJobs[0];
+  job.simulateFailure = true;
+  const before = work.batches[0].results;
+  work = W.tickWorkspace(work, now + 2000);
+  assert.equal(work.batches[0].status, '已完成');
+  assert.equal(work.batches[0].finish, undefined);
+  assert.deepEqual(work.batches[0].results, before);
+  assert.equal(work.exportJobs[0].status, 'failed');
+  assert.equal(work.exportJobs[0].id, job.id);
+  work = W.finishStandaloneBatch(work, 1, now + 3000);
+  assert.equal(work.batches[0].status, '收尾中');
+});

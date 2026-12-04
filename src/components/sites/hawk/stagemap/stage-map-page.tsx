@@ -9,6 +9,7 @@ import { AudioLines, Boxes, CircleDollarSign, Database, FileText, Gauge, Grid2X2
 import { OPERATOR_DETAIL, OPERATORS, OPERATOR_FILTERS, type OperatorRow } from "../data/mock-operators";
 import { readWorkspace, useWorkspace, WORKSPACE_EVENT, writeWorkspace } from "../data/local-workspace";
 import type { PipelineDraft } from "../data/mock-pipelines";
+import { declaredWorkflowInputs } from "../data/workflow-input-fields";
 import styles from "./stage-map.module.css";
 
 type Metadata = { unitCost?: string; resourceLevel?: string; duration?: string; resourceType?: string; pressure?: string; usage?: string; prerequisite?: string; risks?: string; };
@@ -87,8 +88,7 @@ export function StageMapPage() {
   const activeFlow = flowMode ? selectedFlow : undefined;
   const graph = useGraph(activeFlow ? activeFlow.graphKey ?? "annotation-demo.graph." + activeFlow.id : undefined);
   const steps = graph?.nodes?.filter(isProcess) ?? [];
-  const start = graph?.nodes?.find(node => node.data?.operatorId === "control.start" || node.data?.op === "control.start" || node.type === "start" || node.data?.kind === "start" || node.data?.label === "开始");
-  const entryFields = (() => { try { const fields = JSON.parse(String(start?.data?.config?.["工作流输入字段"] ?? "[]")) as { key?: string; }[]; return Array.isArray(fields) ? fields.map(field => field.key ?? "").filter(Boolean) : []; } catch { return []; } })();
+  const entryFields = declaredWorkflowInputs(graph) ?? [];
   const title = flowMode ? selectedFlow?.name : selectedOp?.name;
   const code = flowMode ? selectedFlow?.id : selectedOp?.code;
   const online = flowMode ? !!selectedFlow && flowOnline(selectedFlow) : selectedOp?.online ?? false;

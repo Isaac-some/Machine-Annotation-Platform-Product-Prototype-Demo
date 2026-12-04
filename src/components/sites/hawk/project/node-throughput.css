@@ -1,0 +1,55 @@
+.hawk-throughput-drawer-body { display: flex; flex-direction: column; }
+.hawk-throughput-heading { display: flex; justify-content: space-between; align-items: flex-start; flex: none; }
+.hawk-throughput-heading strong { color: #172b4d; font-size: 16px; }
+.hawk-throughput-heading p { margin: 5px 0 14px; color: #667085; font-size: 13px; }
+.hawk-throughput-chart-panel { flex: none; min-width: 0; background: #f8fbff; border: 1px solid #e5efff; border-radius: 8px; }
+.hawk-throughput-chart-scroll { overflow-x: auto; }
+.hawk-throughput-track { position: relative; }
+.hawk-throughput-chart { display: block; width: 100%; height: 120px; pointer-events: none; }
+.hawk-throughput-chart g > rect { fill: #82baff; transition: fill 160ms ease; }
+.hawk-throughput-chart g > rect.has-queue { fill: #4096ff; }
+.hawk-throughput-chart g > rect.is-current { fill: #0962db; }
+.hawk-throughput-labels { position: absolute; inset: 0; display: grid; text-align: center; }
+.hawk-throughput-track { padding-bottom: 74px; }
+.hawk-throughput-labels button { display: grid; align-items: end; min-width: 0; padding: 0 6px 8px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; color: #354966; }
+.hawk-throughput-labels button:focus-visible { outline: 2px solid #1677ff; outline-offset: -3px; }
+.hawk-throughput-node-label { display: grid; gap: 3px; min-width: 0; padding: 6px; border-radius: 6px; transition: background-color 160ms ease; }
+.hawk-throughput-labels button:hover .hawk-throughput-node-label { background: #edf5ff; }
+.hawk-throughput-labels button[aria-pressed="true"] .hawk-throughput-node-label { background: #e1efff; }
+.hawk-throughput-node-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hawk-throughput-labels strong { font-size: 15px; color: #0958d9; }
+.hawk-throughput-labels small, .hawk-throughput-footer span { color: #667085; }
+.hawk-throughput-overview { margin: 3px 12px 10px; padding-top: 6px; border-top: 1px solid #e4edfa; }
+.hawk-throughput-overview-caption { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: #52647d; font-size: 12px; }
+.hawk-throughput-overview-track { position: relative; isolation: isolate; border-radius: 5px; background: #eef3f9; }
+.hawk-throughput-window { position: absolute; inset-block: 0; border-radius: 5px; border: 1px solid #91c5ff; background: #e2efff; pointer-events: none; }
+.hawk-throughput-overview-nodes { position: relative; display: flex; }
+.hawk-throughput-overview-nodes button { display: flex; flex: 1 1 0; min-width: 0; height: 35px; flex-direction: column; align-items: center; justify-content: end; gap: 1px; padding: 0 0 2px; border: 0; border-radius: 4px; background: transparent; color: #52647d; cursor: pointer; }
+.hawk-throughput-overview-nodes button > span { width: 7px; max-width: 50%; border-radius: 2px; background: #92b9e8; }
+.hawk-throughput-overview-nodes button small { font-size: 10px; font-variant-numeric: tabular-nums; }
+.hawk-throughput-overview-nodes button:is(:hover, [aria-pressed="true"]) { background: #d8eaff; color: #0958d9; }
+.hawk-throughput-overview-nodes button[aria-pressed="true"] > span { background: #1677ff; }
+.hawk-throughput-overview-nodes button:focus-visible { outline: 2px solid #1677ff; outline-offset: -2px; }
+.hawk-throughput-settings-heading { margin-top: 18px; }
+.hawk-throughput-table-scroll { flex: 0 1 auto; min-height: min(140px, 22dvh); overflow: auto; }
+.hawk-throughput-table { width: 100%; min-width: 540px; border-spacing: 0; text-align: left; }
+.hawk-throughput-table th, .hawk-throughput-table td { padding: 10px 12px; border-bottom: 1px solid #e9eef4; }
+.hawk-throughput-table td { width: 34%; }
+.hawk-throughput-table thead th { position: sticky; top: 0; z-index: 1; background: #f5f7fa; }
+.hawk-throughput-table tbody tr > * { transition: background-color 180ms ease; }
+.hawk-throughput-table tbody tr.is-active > * { background: #edf6ff; }
+.hawk-throughput-table tbody tr.is-active th { box-shadow: inset 3px 0 #1677ff; }
+.hawk-throughput-row-node { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.hawk-throughput-row-node:hover, .hawk-throughput-row-node[aria-pressed="true"] { color: #0958d9; }
+.hawk-throughput-control { display: flex; align-items: center; gap: 14px; }
+.hawk-throughput-control .ant-slider { flex: 1; min-width: 60px; }
+.hawk-throughput-control .ant-input-number { width: 76px; flex: none; }
+.hawk-throughput-empty { flex: none; background: #f7f9fc; border-radius: 8px; padding: 24px; color: #667085; text-align: center; }
+.hawk-throughput-footer { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; gap: 8px; }
+@media (max-height: 660px) {
+  .hawk-throughput-chart { height: 82px; }
+  .hawk-throughput-settings-heading { margin-top: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hawk-throughput-chart g > rect, .hawk-throughput-node-label, .hawk-throughput-table tbody tr > * { transition: none; }
+}
