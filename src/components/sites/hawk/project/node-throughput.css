@@ -61,6 +61,8 @@
 .hawk-throughput-fields dl>div{display:grid;grid-template-columns:minmax(88px,25%) 1fr;gap:12px}
 .hawk-throughput-fields dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 
-.hawk-throughput-tabs{min-height:0;flex:1}
-.hawk-throughput-tabs .ant-tabs-content-holder{min-height:0;overflow:auto}
-.hawk-throughput-tabs .hawk-throughput-table-scroll{max-height:380px}
+.hawk-node-config-content{display:grid;gap:18px}
+.hawk-node-config-speed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.hawk-node-config-speed>div{display:grid;gap:6px}
+.hawk-node-config-speed .ant-input-number{width:100%}
+.hawk-node-config-footer{display:flex;justify-content:flex-end;gap:8px}

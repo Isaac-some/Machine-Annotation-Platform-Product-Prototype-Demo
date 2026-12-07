@@ -58,5 +58,7 @@
 .hawk-batch-retry-status .ant-progress { flex: 1; min-width: 70px; margin: 0; }
 @media (max-width: 610px) { .hawk-batch-retry-status { flex-wrap: wrap; } }
 
-.hawk-batch-node-config-link{padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
-.hawk-batch-node-config-link:hover,.hawk-batch-node-config-link:focus-visible{color:#1677ff}
+.hawk-batch-node{position:relative}
+.hawk-batch-node-config-link{position:absolute;inset:0;width:100%;z-index:1;padding:0;border:0;border-radius:inherit;background:none;cursor:pointer}
+.hawk-batch-node-config-link:hover,.hawk-batch-node-config-link:focus-visible,.hawk-batch-node[data-selected=true] .hawk-batch-node-config-link{box-shadow:inset 0 0 0 2px #1677ff}
+.hawk-batch-node .ant-btn{position:relative;z-index:2}
