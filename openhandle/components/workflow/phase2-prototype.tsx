@@ -89,6 +89,8 @@ const modelNames: Record<string, string> = {
   "demo.ai-platform.qwen_tmp1": "Qwen", "demo.ai-platform.seedream.img2img": "Seedream",
 };
 const runtimeDefaults = { 超时时间: 600, 阶段并发: 128 };
+const isRateField = (key: string) => /qps|并发|concurrency/i.test(key);
+const isFieldList = (key: string) => /^(输入字段|输出字段|工作流输入字段)$/.test(key);
 const defaultOutputShape: OutputShapeField[] = [
   { key: "title", type: "String", required: true, description: "视频标题" },
   { key: "keywords", type: "String", required: true, description: "内容关键词，多个关键词用逗号分隔" },
@@ -217,6 +219,11 @@ function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[
       if (!resolvedField) issues.push({ nodeId: n.id, field: key, message: `${key} 的来源已失效，请重新绑定` });
       else if (target && !fieldsCompatible(resolvedField, target)) issues.push({ nodeId: n.id, field: key, message: `${key} 与来源的类型或结构不匹配，请显式转换` });
     });
+    for (const [key, value] of Object.entries(n.data.config)) {
+      if (isRateField(key) && value !== "" && (!Number.isFinite(Number(value)) || Number(value) <= 0 || typeof value === "boolean" || Array.isArray(value))) {
+        issues.push({ nodeId: n.id, field: key, message: `请为 ${key} 填写大于 0 的数值` });
+      }
+    }
     getOperator(n.data.operatorId)?.config.filter((f) => f.required && !(lean && n.data.kind === 'result')).forEach((f) => {
       if (n.data.config[f.key] === "" || n.data.config[f.key] === undefined) issues.push({ nodeId: n.id, field: f.key, message: `请填写 ${f.key}` });
     });
@@ -417,7 +424,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const [schemaText, setSchemaText] = useState("");
   const [schemaError, setSchemaError] = useState("");
   const [importPreview, setImportPreview] = useState<ReturnType<typeof importOutputSchema> | null>(null);
-  const [advanced, setAdvanced] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"basic" | "advanced">("basic");
   const [mappingOpen, setMappingOpen] = useState(false);
   const [inspectedEdge, setInspectedEdge] = useState<string | null>(null);
   const [handoffDraft, setHandoffDraft] = useState<TrialHandoffConfig | null>(null);
@@ -523,7 +530,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     workspace, nodes, edges, selectedId, draft, draftChanged, revision, saved,
     history: history.current, future: future.current, historyCounts, viewport: getViewport(),
     run, runHistory, viewedRunId, runNodeId, dock, expandedDock, dockHeight, dockMaximized, diagnosis, diagnoses, diagnosisReferences, diagnosisOpen,
-    diagnoserEnabled, lastRepair, aggregateRows, advanced, previewSource,
+    diagnoserEnabled, lastRepair, aggregateRows, inspectorTab, previewSource,
     schemaImport, schemaText, schemaError, importPreview, sampleInput, trialSample, failureDemo,
   });
   const workspaces = useRef<Record<string, ReturnType<typeof rememberWorkspace>>>({});
@@ -541,7 +548,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setRun(previous.run); setRunHistory(previous.runHistory); setViewedRunId(previous.viewedRunId); setRunNodeId(previous.runNodeId); setDock(previous.dock); setExpandedDock(previous.expandedDock); setDockHeight(previous.dockHeight); setDockMaximized(previous.dockMaximized);
     setDiagnosis(previous.diagnosis); setDiagnoses(previous.diagnoses); setDiagnosisReferences(previous.diagnosisReferences);
     setDiagnosisOpen(previous.diagnosisOpen); setDiagnoserEnabled(previous.diagnoserEnabled); setLastRepair(previous.lastRepair);
-    setAggregateRows(previous.aggregateRows); setAdvanced(previous.advanced); setPreviewSource(previous.previewSource);
+    setAggregateRows(previous.aggregateRows); setInspectorTab(previous.inspectorTab); setPreviewSource(previous.previewSource);
     setSchemaImport(previous.schemaImport); setSchemaText(previous.schemaText); setSchemaError(previous.schemaError); setImportPreview(previous.importPreview);
     setSampleInput(previous.sampleInput); setTrialSample(previous.trialSample); setSamplePreview(null); setFailureDemo(previous.failureDemo);
     setLibrary(false); setThreeColumns(false); setMappingOpen(false); setPendingSelection(null); setPublishOpen(false);
@@ -564,7 +571,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       setRevision(1); setSaved(false); history.current = []; future.current = []; setHistoryCounts({ undo: 0, redo: 0 });
       setRun(null); setRunHistory([]); setViewedRunId(null); setTrialSample(null); setSampleInput(""); setSamplePreview(null); setRunNodeId(""); setDock("none"); setExpandedDock(false); setDockHeight(420); setDockMaximized(false);
       setDiagnosis(null); setDiagnoses({}); setDiagnosisReferences({}); setDiagnosisOpen(false); setLastRepair(null);
-      setAggregateRows([]); setAdvanced(false); setPreviewSource(null); setSchemaImport(false);
+      setAggregateRows([]); setInspectorTab("basic"); setPreviewSource(null); setSchemaImport(false);
       setLibrary(false); setThreeColumns(false); setMappingOpen(false); setPendingSelection(null); setAddContext(null);
       setNotice(`已从 ${resolved.flow.version} 创建独立草稿，建议改动未自动应用；原草稿完整保留`);
       requestAnimationFrame(() => fitView({ nodes: nextNodes.map((node) => ({ id: node.id })), padding: 0.25, maxZoom: 1 }));
@@ -587,7 +594,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setInspectedEdge(null);
     setHandoffDraft(null);
     setSelectedId(id); setDraft(id ? clone(currentNodes.find((n) => n.id === id)!.data) : null);
-    setDraftChanged(false); setAdvanced(false); setPreviewSource(null); setSchemaImport(false); setAggregateRows(String(id ? currentNodes.find((n) => n.id === id)?.data.config["聚合字段"] ?? "" : "").split(",").filter(Boolean));
+    setDraftChanged(false); setInspectorTab("basic"); setPreviewSource(null); setSchemaImport(false); setAggregateRows(String(id ? currentNodes.find((n) => n.id === id)?.data.config["聚合字段"] ?? "" : "").split(",").filter(Boolean));
   };
   const requestChoose = (id: string | null) => {
     if (draftChanged) { setPendingSelection({ id }); return; }
@@ -733,6 +740,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     requestChoose(id);
     const parent = nodes.find((x) => x.id === n.parentId);
     setCenter(n.position.x + (parent?.position.x ?? 0) + 80, n.position.y + (parent?.position.y ?? 0) + 50, { zoom: Math.max(0.7, Math.min(getZoom(), 1)), duration: 200 });
+    setInspectorTab(field && !isRateField(field) && !isFieldList(field) && field !== "交付字段" && !inputFields(n.data).some((input) => input.key === field) ? "advanced" : "basic");
     if (field) window.setTimeout(() => { const el = document.getElementById(`p2-field-${field}`); el?.scrollIntoView({ block: "center", behavior: "smooth" }); el?.focus(); }, 180);
   };
   const validateDraft = (forTrial = false) => {
@@ -998,15 +1006,42 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   };
   const renderInspector = (wide = false) => {
     if (!draft || !selectedId) return null;
+    const rateFields = op?.config.filter((field) => isRateField(field.key)) ?? [];
+    const rateGroup = op?.kind === "handler" && <section className="p2-runtime">
+      <h3>QPS / 并发</h3>
+      {rateFields.map(renderConfigField)}
+      {(["阶段QPS", "阶段并发"] as const).filter((key) => !rateFields.some((field) =>
+        key === "阶段QPS" ? /qps/i.test(field.key) : /并发|concurrency/i.test(field.key),
+      )).map((key) => <div className="p2-config-block" key={key}>
+        <label htmlFor={`p2-field-${key}`}>{key}</label>
+        <Input id={`p2-field-${key}`} type="number" min={1} step={1} readOnly={draft.readOnly}
+          placeholder="沿用算子预设"
+          value={String(draft.config[key] ?? (key === "阶段并发" ? runtimeDefaults.阶段并发 : ""))}
+          onChange={(event) => config(key, event.target.value === "" ? "" : Number(event.target.value))} />
+      </div>)}
+    </section>;
+    const tabs = <nav className="p2-inspector-tabs" aria-label="节点配置">
+      <button type="button" aria-current={inspectorTab === "basic" ? "page" : undefined} onClick={() => setInspectorTab("basic")}>基础配置</button>
+      <button type="button" aria-current={inspectorTab === "advanced" ? "page" : undefined} onClick={() => setInspectorTab("advanced")}>高级配置</button>
+    </nav>;
+
     if (lean) return <aside className={`p2-inspector ${wide ? 'wide' : ''}`} aria-label="节点配置抽屉" inert={groupTrialRunning}>
       <header><button aria-label="关闭节点配置" onClick={() => requestChoose(null)}><X size={20} /></button><div><strong>{draft.label}</strong><small>{draft.operatorId}</small></div></header>
-      <div className="p2-inspector-scroll">
+      {tabs}
+      <div className="p2-inspector-scroll" key={inspectorTab}>
         {!!missing.length && <div className="p2-callout warning">{missing.map((issue, index) => <p key={index}>{issue.message}</p>)}</div>}
-        <section><h3>输入字段</h3><div className="p2-field-tags">{(draft.operatorId === 'control.start' ? outputFields(draft) : inputFields(draft)).map(field => <span key={field.key}><code>{field.key}</code><small>{field.type}</small></span>)}</div><p className="p2-field-help">校验时沿连线倒推并补齐开始节点输入；本次实际值在试跑结果查看。</p></section>
+        {inspectorTab === "basic" && <>
+        <section><h3>输入字段</h3><div className="p2-field-tags">{(draft.operatorId === 'control.start' ? outputFields(draft) : inputFields(draft)).map(field => <span key={field.key}><code>{field.key}</code>{field.type !== "String" && <small>{field.type}</small>}</span>)}</div><p className="p2-field-help">校验时沿连线倒推并补齐开始节点输入；本次实际值在试跑结果查看。</p></section>
         {draft.operatorId === 'control.rowkey' && <section><h3>生成依据</h3><label htmlFor="p2-field-tos_path">文件或切片路径</label><select id="p2-field-tos_path" aria-label="rowkey 生成来源" value={draft.mappings.tos_path?.sourceType === 'upstream' ? `${draft.mappings.tos_path.sourceNodeId}|${draft.mappings.tos_path.sourceField}` : ''} onChange={event => map('tos_path', event.target.value)}><option value="" disabled>选择上游的文件路径字段</option>{upstreamOf(selectedId, nodes, edges).flatMap(source => availableOutputFields(source.id, nodes, edges).filter(field => ['string', 'url', 'file'].includes(field.type.toLowerCase())).map(field => <option key={`${source.id}|${field.key}`} value={`${source.id}|${field.key}`}>{source.data.label} · {field.key}</option>))}</select><p className="p2-field-help">同一路径生成相同 rowkey；不同文件或切片分别生成。</p></section>}
-        <section><h3>输出字段</h3><div className="p2-field-tags output">{(draft.operatorId === 'control.start' ? outputFields(draft) : draft.kind === 'result' ? basicOutputFields(nodes, edges, selectedId) : getOperator(draft.operatorId)?.outputs ?? []).map(field => <span key={field.key}><code>{field.key}</code><small>{field.type}</small></span>)}</div>{draft.kind === 'result' && <p className="p2-field-help">按执行顺序自动汇总所有相连上游的输出，无需手动配置。</p>}</section>
+        <section><h3>输出字段</h3><div className="p2-field-tags output">{(draft.operatorId === 'control.start' ? outputFields(draft) : draft.kind === 'result' ? basicOutputFields(nodes, edges, selectedId) : getOperator(draft.operatorId)?.outputs ?? []).map(field => <span key={field.key}><code>{field.key}</code>{field.type !== "String" && <small>{field.type}</small>}</span>)}</div>{draft.kind === 'result' && <p className="p2-field-help">按执行顺序自动汇总所有相连上游的输出，无需手动配置。</p>}</section>
         {draft.operatorId === 'control.start' && <Button variant="outline" onClick={() => validateDraft()}>校验工作流输入</Button>}
-        {draft.readOnly ? <p>引用版本 · 只读</p> : draft.kind !== 'result' && op?.config.filter(field => !/阶段QPS|自动展开/.test(field.key)).map(renderConfigField)}
+        {!draft.readOnly && op?.config.filter(field => /^(输入字段|输出字段)$/.test(field.key)).map(renderConfigField)}
+        {rateGroup}
+        </>}
+        {inspectorTab === "advanced" && (draft.readOnly ? <p>引用版本 · 只读</p> : <>
+          {draft.kind !== "result" && op?.config.filter(field => !isRateField(field.key) && !isFieldList(field.key) && !/自动展开/.test(field.key)).map(renderConfigField)}
+          {op?.description && <p className="p2-purpose-copy">{op.description}</p>}
+        </>)}
       </div>
       <footer><span>{draftChanged ? '配置未保存' : '配置已保存'}</span>{!draft.readOnly && <Button onClick={saveConfig}>保存配置</Button>}</footer>
     </aside>;
@@ -1033,12 +1068,14 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     const example = Object.fromEntries(aiShape.map((field) => [field.key, field.type === "Boolean" ? true : ["Int", "Float"].includes(field.type) ? 1 : field.choices?.[0] ?? field.description ?? "示例文本"]));
     return <aside className={`p2-inspector ${wide ? "wide" : ""}`} aria-label="节点配置抽屉">
     <header><button aria-label="关闭节点配置" onClick={() => { if (wide) setThreeColumns(false); else requestChoose(null); }}><X size={20} /></button><div><strong>{draft?.label}</strong>{draft?.purpose && <small>{draft.operatorId}</small>}</div><button className="p2-expand-button" aria-label="展开输入配置输出对照" title="展开输入／配置／输出" onClick={() => { setThreeColumns(true); setLibrary(false); setExpandedDock(false); }}><Maximize2 size={16} /></button></header>
-    <div className="p2-inspector-scroll">
+    {tabs}
+    <div className="p2-inspector-scroll" key={inspectorTab}>
       {draft?.readOnly && <div className="p2-callout">Flow 内部步骤只读 · 配置来自引用版本</div>}
         {missing.length > 0 && !draft?.readOnly && <div className="p2-inspector-issues"><button className="p2-incomplete" onClick={() => focusNode(selectedId!, missing[0].field)}><AlertCircle size={15} /><span>{missing.length} 项待检查 · 点击定位</span><ChevronRight size={14} /></button><Button variant="outline" size="sm" onClick={() => { if (draftChanged) { setNotice("请先保存当前配置，再诊断对应报错"); return; } openDiagnosis("validation"); }}><Bot size={15} />AI 诊断并修复</Button></div>}
         {draft?.purpose && <div className="p2-fixed-operator"><span>AI 算子</span><strong>{modelNames[draft.operatorId]}</strong></div>}
         {draft?.flowId && <div className="p2-flow-details"><h3>整组工作流 <span className="p2-tag">{draft.source === "custom" ? "用户工作流" : "研发发布"}</span></h3><p>{getFlow(draft)?.description}</p><code>{draft.flowId} · {draft.flowVersion}</code>{getFlow(draft)?.nodes.map((s, i) => <div key={s.key}><span>{i + 1}</span><strong>{getOperator(s.operatorId)?.name ?? s.operatorId}</strong><code>{s.operatorId}</code></div>)}<Button variant="outline" onClick={() => expandFlow(selectedId!)}>{draft.expanded ? "收起" : "展开"}组内步骤</Button></div>}
         {draft.operatorId === "control.start" && <section><h3>工作流输入</h3><p className="p2-field-help">先连接并配置各算子，再点击“校验”：上游没有产出的输入追加到这里；映射到中间节点输出的输入不再重复索取。固定配置沿用工作流原有输入规则。</p>{!outputFields(draft).length && <p className="p2-callout">尚未倒推输入，不预置候选字段。</p>}<button className="p2-dashed-add" onClick={() => validateDraft()}><FileCheck2 size={15} />倒推输入并校验</button></section>}
+        {inspectorTab === "basic" && <>
         <section><h3>输入字段</h3><p className="p2-field-help">点击字段可复制完整引用，用于提示词等文本配置。下方映射它的来源：选择可达上游输出；没有上游产出时，校验会将它追加到开始节点。</p><div className="p2-field-tags">{inputFields(draft!).length ? inputFields(draft!).map((f) => <span key={f.key}>{fieldCopyButton(selectedId!, "inputs", f.key)}</span>) : <small>无固定输入字段</small>}</div>
           {inputFields(draft!).length > 0 && <><div className="p2-section-label">输入来源 <small>可搜索全部可达上游</small></div>{inputFields(draft!).map((f) => {
             const m = draft?.mappings[f.key];
@@ -1046,17 +1083,19 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
             const available = sourceNodes.flatMap((n) => availableOutputFields(n.id, displayNodes, edges).map((o) => ({ node: n, field: o, value: `${n.id}|${o.key}` })));
             const valid = available.some((a) => a.value === value);
             const sourceName = sourceNodes.find((node) => node.id === m?.sourceNodeId)?.data.label;
-            return <div className="p2-binding" key={f.key}><label htmlFor={`p2-field-${f.key}`}>{f.key}{f.required && <em>*</em>}<small>{f.type}{f.cardinality === "many" ? "[]" : ""}</small></label>{m?.sourceType === "upstream" && <div className={`p2-binding-current ${valid ? "" : "invalid"}`}><strong>{sourceName ?? "来源已失效"}</strong><span>输出 <code>{m.sourceField}</code></span><ChevronRight size={14} /><span>输入 <code>{f.key}</code></span></div>}<SourcePicker allowFixed={false} id={`p2-field-${f.key}`} value={value} disabled={draft.readOnly} options={[...available.map((a) => ({ value: a.value, nodeId: a.node.id, nodeLabel: a.node.data.label, field: a.field.key, type: a.field.type, compatible: fieldsCompatible(a.field, f) })), { value: "workflow-input", nodeId: nodes.find((node) => node.data.operatorId === "control.start")?.id ?? "start", nodeLabel: "工作流输入（开始节点）", field: f.key, type: f.type, compatible: true }]} onChange={(value) => map(f.key, value)} onPreview={setPreviewSource} />{missing.find((i) => i.field === f.key) && <small className="p2-error">{missing.find((i) => i.field === f.key)?.message}</small>}</div>;
+            return <div className="p2-binding" key={f.key}><label htmlFor={`p2-field-${f.key}`}>{f.key}{f.required && <em>*</em>}{f.type !== "String" && <small>{f.type}{f.cardinality === "many" ? "[]" : ""}</small>}</label>{m?.sourceType === "upstream" && <div className={`p2-binding-current ${valid ? "" : "invalid"}`}><strong>{sourceName ?? "来源已失效"}</strong><span>输出 <code>{m.sourceField}</code></span><ChevronRight size={14} /><span>输入 <code>{f.key}</code></span></div>}<SourcePicker allowFixed={false} id={`p2-field-${f.key}`} value={value} disabled={draft.readOnly} options={[...available.map((a) => ({ value: a.value, nodeId: a.node.id, nodeLabel: a.node.data.label, field: a.field.key, type: a.field.type, compatible: fieldsCompatible(a.field, f) })), { value: "workflow-input", nodeId: nodes.find((node) => node.data.operatorId === "control.start")?.id ?? "start", nodeLabel: "工作流输入（开始节点）", field: f.key, type: f.type, compatible: true }]} onChange={(value) => map(f.key, value)} onPreview={setPreviewSource} />{missing.find((i) => i.field === f.key) && <small className="p2-error">{missing.find((i) => i.field === f.key)?.message}</small>}</div>;
           })}</>}
         </section>
         {draft.operatorId === "control.result" ? <section><h3>流程交付字段</h3><p className="p2-field-help">取消选择只会从流程最终结果中移除字段，不会删除节点产出；之后可重新勾选。</p><div className="p2-delivery-list">{deliveryFields.map(({ node, field, value }) => <label key={value}><input type="checkbox" checked={configuredDelivery.includes(value)} onChange={(event) => setDelivery(value, event.target.checked)} /><span><strong>{node.data.label}<span className="p2-source-divider">输出</span><code>{field.key}</code></strong><small>{field.type}</small></span></label>)}{configuredDelivery.filter((value) => !deliveryFields.some((option) => option.value === value)).map((value) => <label className="invalid" key={value}><input type="checkbox" checked onChange={() => setDelivery(value, false)} /><span><strong>来源已失效 · {value.split("|").slice(1).join("|")}</strong><small>移除失效交付引用</small></span></label>)}{deliveryFields.length === 0 && <small>上游还没有可交付字段。</small>}</div></section> : draft.purpose === "understanding" ? null : <section><h3>输出字段</h3><div className="p2-field-tags output">{outputFields(draft).length ? outputFields(draft).map((field) => <span key={field.key}>{fieldCopyButton(selectedId!, "outputs", field.key)}</span>) : <small>按实际配置产生输出</small>}</div></section>}
-        {!draft?.flowId && !draft?.readOnly && <>
-          {op?.config.filter((f) => !/超时|阶段QPS|阶段并发|自动重命名|跳过/.test(f.key)).map(renderConfigField)}
+        {rateGroup}
+        </>}
+        {inspectorTab === "advanced" && !draft.flowId && !draft.readOnly && <>
+          {op?.config.filter((f) => !isRateField(f.key) && !isFieldList(f.key) && !/自动重命名|跳过/.test(f.key)).map(renderConfigField)}
           {draft.purpose === "understanding" && <section className="p2-output-shape" id="p2-field-AI输出结构"><div className="p2-shape-heading"><h3>AI 输出列</h3><button onClick={() => { setSchemaText(""); setSchemaError(""); setImportPreview(null); setSchemaImport(true); }}>导入已有 Schema</button></div><p className="p2-field-help">一列一个字段，直接用于 CSV 和下游节点。修改这里会自动生成平级 JSON Schema，提示词只需描述标注任务。</p>{promptFormatConflict && <div className="p2-callout warning">提示词中可能已有输出格式，请核对是否与下方输出列一致；原提示词会保留。</div>}{outputShapeErrors(aiShape).map((error) => <p className="p2-error" key={error}>{error}</p>)}<div className="p2-shape-table-head"><span>列名</span><span>内容类型</span><span>必填</span></div>{aiShape.map((field, index) => { const references = referenceCount(field); return <div className="p2-column-row" key={index}><div className="p2-column-controls"><Input aria-label={`AI 输出字段 ${index + 1}`} value={field.key} placeholder="如 title" onChange={(event) => updateShape(aiShape.map((item, row) => row === index ? { ...item, key: event.target.value } : item))} /><select aria-label={`${field.key || "新字段"} 类型`} value={field.type} onChange={(event) => updateShape(aiShape.map((item, row) => row === index ? { ...item, type: event.target.value, choices: undefined } : item))}>{!(field.type in columnTypes) && <option value={field.type}>需调整：{field.type}</option>}{Object.entries(columnTypes).map(([type, label]) => <option value={type} key={type}>{label}</option>)}</select><input aria-label={`${field.key || "新字段"}必填`} type="checkbox" checked={field.required} onChange={(event) => updateShape(aiShape.map((item, row) => row === index ? { ...item, required: event.target.checked } : item))} /><button aria-label={`删除输出字段 ${field.key}`} onClick={() => updateShape(aiShape.filter((_, row) => row !== index))}><X size={14} /></button></div><Input aria-label={`${field.key || "新字段"}说明`} value={field.description} placeholder="这列标注什么？如：视频标题，20 字以内" onChange={(event) => updateShape(aiShape.map((item, row) => row === index ? { ...item, description: event.target.value } : item))} /><div className="p2-column-foot"><span><GitBranch size={12} />输出列 {field.key ? fieldCopyButton(selectedId!, "outputs", outputColumnPath(field.key, baseOutput?.key)) : <code>待命名</code>} · 下游可引用</span><small>{references ? `${references} 处已引用` : "尚无显式引用"}</small></div>{references > 0 && <small className="p2-shape-impact">删除或改名会使已有引用失效，保存后会提示修复。</small>}{field.type === "String" && <details className="p2-column-rules"><summary>限定可选值{field.choices?.length ? ` · ${field.choices.length} 项` : "（选填）"}</summary><Input aria-label={`${field.key || "新字段"}可选值`} placeholder="如：体育，新闻，生活；留空表示不限" value={field.choices?.join("，") ?? ""} onChange={(event) => updateShape(aiShape.map((item, row) => row === index ? { ...item, choices: event.target.value.split(/[,，]/).filter(Boolean) } : item))} /></details>}</div>; })}<button className="p2-dashed-add" onClick={() => { let key = `field_${aiShape.length + 1}`; while (aiShape.some((field) => field.key === key)) key += "_new"; updateShape([...aiShape, { key, type: "String", required: true, description: "" }]); }}><Plus size={16} />添加输出列</button><details className="p2-schema-preview"><summary>查看生成的 JSON Schema 与输出示例</summary><strong>JSON Schema · 自动生成</strong><pre>{JSON.stringify(generatedSchema, null, 2)}</pre><strong>平级输出示例 · 每个字段对应一列</strong><pre>{JSON.stringify(example, null, 2)}</pre></details></section>}
           {draft?.operatorId === "phase2.ratio" && <><div className="p2-config-block"><label>分支数</label><select value={Number(draft.config["分支数"] ?? 2)} onChange={(e) => config("分支数", Number(e.target.value))}>{[2, 3, 4, 5].map((v) => <option key={v}>{v}</option>)}</select></div>{Array.from({ length: Number(draft.config["分支数"] ?? 2) }, (_, i) => renderConfigField({ key: `分支${i + 1}比例`, type: "Int" }))}<p>比例合计需为 100%，按实际到达数据分配</p></>}
           {draft?.operatorId === "control.condition" && <section><h3>有序条件分流</h3><p>从上到下首条命中</p>{getConditionRules(draft.config).map((r, i) => <div key={r.id} className="p2-config-block"><label>{i + 1}. {r.label}</label><Textarea aria-label={r.label} value={r.expression} onChange={(e) => updateDraft((d) => ({ ...d, config: { ...d.config, 分流规则: getConditionRules(d.config).map((x) => x.id === r.id ? { ...x, expression: e.target.value } : x) } }))} /></div>)}<div className="p2-callout">Else · 承接未命中条件的数据</div></section>}
-          {op?.kind === "handler" && <section className="p2-runtime"><h3>运行参数</h3><p className="p2-field-help">QPS 按算子预设阈值控制，此处无需重复配置。</p>{op.config.filter((f) => /超时|阶段并发/.test(f.key)).map(renderConfigField)}{Object.entries(runtimeDefaults).filter(([key]) => !op.config.some((f) => f.key.startsWith(key))).map(([key, value]) => <div className="p2-config-block" key={key}><label htmlFor={`p2-field-${key}`}>{key}</label><Input id={`p2-field-${key}`} type="number" min={1} value={String(draft.config[key] ?? value)} onChange={(event) => config(key, event.target.value === "" ? "" : Number(event.target.value))} /></div>)}</section>}
-          {draft.operatorId !== "control.start" && draft.kind !== "result" && <section><button className="p2-section-toggle" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><span>高级设置 <small>跳过算子 · 自动重命名</small></span>{advanced ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</button>{advanced && <><div className="p2-config-block"><label>跳过算子</label><Switch label="跳过算子" value={Boolean(draft.config["跳过"])} onChange={(value) => config("跳过", value)} /><small>启用后跳过本节点；已有下游来源仍需校验。</small></div><div className="p2-config-block"><label>自动重命名</label><Switch label="自动重命名" value={Boolean(draft.config["自动重命名"])} onChange={(value) => config("自动重命名", value)} /></div></>}</section>}
+          {op?.kind === "handler" && !op.config.some((field) => /超时/.test(field.key)) && <div className="p2-config-block"><label htmlFor="p2-field-超时时间">超时时间</label><Input id="p2-field-超时时间" type="number" min={1} value={String(draft.config["超时时间"] ?? runtimeDefaults.超时时间)} onChange={(event) => config("超时时间", event.target.value === "" ? "" : Number(event.target.value))} /></div>}
+          {draft.operatorId !== "control.start" && draft.kind !== "result" && <section><div className="p2-config-block"><label>跳过算子</label><Switch label="跳过算子" value={Boolean(draft.config["跳过"])} onChange={(value) => config("跳过", value)} /><small>启用后跳过本节点；已有下游来源仍需校验。</small></div><div className="p2-config-block"><label>自动重命名</label><Switch label="自动重命名" value={Boolean(draft.config["自动重命名"])} onChange={(value) => config("自动重命名", value)} /></div></section>}
           {["control.aggregate", "phase2.merge"].includes(draft.operatorId) && <section><div className="p2-section-label blue">聚合字段 <small>{aggregateRows.length} 项</small></div>{aggregateRows.map((v, i) => <div key={i} className="p2-form-row"><Input aria-label={`聚合字段${i + 1}`} placeholder="字段名" value={v} onChange={(e) => { setAggregateRows((rows) => rows.map((x, j) => j === i ? e.target.value : x)); setDraftChanged(true); }} /><button aria-label="删除聚合字段" onClick={() => { setAggregateRows((rows) => rows.filter((_, j) => j !== i)); setDraftChanged(true); }}><X size={14} /></button></div>)}<button className="p2-dashed-add" onClick={() => { setAggregateRows([...aggregateRows, ""]); setDraftChanged(true); }}><Plus size={17} />新增聚合字段</button></section>}
         </>}
         {op?.description && <p className="p2-purpose-copy">{op.description}</p>}

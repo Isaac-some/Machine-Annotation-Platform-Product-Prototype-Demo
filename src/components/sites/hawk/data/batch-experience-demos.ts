@@ -38,7 +38,7 @@ export function seedBatchExperience(workspace: LocalWorkspace, scenario: keyof t
   const base = {
     id, projectId: 234, workflow: baseline.workflow, material: '图片', notice: '飞书消息', inputResource: 'CID://905790',
     createdAt: '2026-12-04 10:00:00', updatedAt: '2026-12-04 10:05:00', cost: '¥ 0.00',
-    nodes: baseline.nodes.map(node => ({ seq: node.seq, name: node.name, status: '已完成' as const, cost: '¥ 0.00' })),
+    nodes: baseline.nodes.map(node => ({ ...node, status: '已完成' as const, cost: '¥ 0.00' })),
   };
   const fixtures: Record<keyof typeof BATCH_EXPERIENCE_IDS, BatchRow> = {
     throughput: { ...base, name: '演示 · 节点吞吐与调速', status: '运行中', total: 34000, success: 31000, failed: 12, filtered: 80, progress: 91 },

@@ -29,12 +29,12 @@ const NODE_W = 246;
 const NODE_H = 84;
 const position = (index: number) => ({ x: (index % 3) * 340, y: Math.floor(index / 3) * 164 });
 
-function FlowNodeCard({ node, onCost, onRetry, retryEnabled = true }: { node: BatchNode; onCost: () => void; onRetry: () => void; retryEnabled?: boolean }) {
+function FlowNodeCard({ node, onCost, onRetry, onConfigure, retryEnabled = true }: { node: BatchNode; onCost: () => void; onRetry: () => void; onConfigure: () => void; retryEnabled?: boolean }) {
   const status = NODE_STATUS[node.status];
   return <div className="hawk-batch-node">
     <div className="hawk-batch-node-main">
       <span className="hawk-batch-node-number">{node.seq}</span>
-      <span className="hawk-batch-node-name" title={node.name}>{node.name}</span>
+      <button type="button" className="hawk-batch-node-name hawk-batch-node-config-link" title={node.name} aria-label={`查看节点配置：${node.name}`} onClick={onConfigure}>{node.name}</button>
       <div className="hawk-batch-node-status">
         <span style={{ color: status.color, background: status.bg }}>{node.status}</span>
         <Button type="text" size="small" disabled={!retryEnabled} icon={<RedoOutlined />} onClick={onRetry}>重试</Button>
@@ -112,6 +112,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [draftFields, setDraftFields] = useState<Array<string | undefined>>([]);
   const [throughputOpen, setThroughputOpen] = useState(query.get('panel') === 'throughput');
+  const [throughputNode, setThroughputNode] = useState<number>();
   const [longDemoSettings, setLongDemoSettings] = useState<Record<number, NodeSpeedConfig>>();
   const throughputDemo = query.get('example') === 'throughput';
   const longThroughputDemo = throughputDemo && query.get('nodes') === '20' && batch.nodes.length >= 4;
@@ -291,7 +292,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     }} onPointerMove={event => { const current = drag.current; if (current?.pointerId === event.pointerId) setOffset({ x: current.offsetX + event.clientX - current.x, y: current.offsetY + event.clientY - current.y }); }} onPointerUp={event => { drag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { drag.current = null; }}>
       <Popover title={null} trigger="click" placement="bottomLeft" content={<div className="hawk-batch-info">{info.map(([label, value]) => <div key={label}><span>{label}</span><span>{value}</span></div>)}</div>}><Button className="hawk-batch-info-button">批次信息 <CaretRightOutlined /></Button></Popover>
       {!execution && <Button className="hawk-batch-throughput-button" disabled={!batch.nodes.length}
-        onClick={() => setThroughputOpen(true)}>节点运行详情</Button>}
+        onClick={() => { setThroughputNode(undefined); setThroughputOpen(true); }}>节点运行详情</Button>}
       {!batch.nodes.length && <div className="hawk-batch-graph-empty">此发布版本仅保留摘要，暂无节点快照</div>}
       <div className="hawk-batch-scene" style={{ width: graphWidth, height: graphHeight, transform: "translate(" + offset.x + "px," + offset.y + "px) scale(" + scale + ")" }}>
         <svg className="hawk-batch-edges" width={graphWidth} height={graphHeight}>{batch.nodes.slice(0, -1).map((node, index) => {
@@ -301,7 +302,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
           const d = sameRow ? "M" + startX + " " + startY + " H" + endX : "M" + startX + " " + startY + " V" + (startY + 40) + " H" + endX + " V" + endY;
           return <g key={node.seq}><path d={d} fill="none" stroke="#475569" strokeWidth="1.4" strokeDasharray="4 4" strokeLinejoin="round" /><circle cx={startX} cy={startY} r={4.5} fill="#334155" /><circle cx={endX} cy={endY} r={4.5} fill="#334155" /></g>;
         })}</svg>
-        {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} retryEnabled={!execution && !batch.finish && batch.failed > 0 && ["已暂停", "部分失败"].includes(batch.status)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
+        {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} onConfigure={() => { setThroughputNode(node.seq); setThroughputOpen(true); }} retryEnabled={!execution && !batch.finish && batch.failed > 0 && ["已暂停", "部分失败"].includes(batch.status)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
       </div>
       <div className="hawk-batch-zoom"><Button aria-label="缩小画布" type="text" size="small" icon={<MinusOutlined />} onClick={() => zoom(scale - 0.1)} /><span>{Math.round(scale * 100)}%</span><Button aria-label="放大画布" type="text" size="small" icon={<PlusOutlined />} onClick={() => zoom(scale + 0.1)} /><Button aria-label="适应画布" type="text" size="small" icon={<ExpandOutlined />} onClick={fitView} /></div>
       <button className="hawk-batch-minimap" aria-label="小地图：适应画布" onClick={fitView}><svg viewBox={"-30 -30 " + (graphWidth + 60) + " " + (graphHeight + 60)}>{batch.nodes.map((node, index) => <rect key={node.seq} x={position(index).x} y={position(index).y} width={NODE_W} height={NODE_H} rx={8} fill="#fff" stroke="#cbd5e1" strokeWidth={4} />)}<rect x={-offset.x / scale} y={-offset.y / scale} width={viewport.width / scale} height={viewport.height / scale} fill="none" stroke="#91caff" strokeWidth={3} /></svg></button>
@@ -314,7 +315,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     <BatchDeliveryStatus batchId={batch.id} />
     {throughputOpen && <NodeThroughputDrawer
       batch={longThroughputDemo ? { ...batch, nodeSpeedSettings: longDemoSettings } : batch}
-      demo={throughputDemo} longDemo={longThroughputDemo}
+      demo={throughputDemo} longDemo={longThroughputDemo} initialNode={throughputNode}
       onSave={nodeSpeedSettings => {
         if (longThroughputDemo) {
           setLongDemoSettings(nodeSpeedSettings);

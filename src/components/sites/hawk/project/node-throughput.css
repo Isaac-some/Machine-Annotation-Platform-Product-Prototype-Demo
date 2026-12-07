@@ -53,3 +53,14 @@
 @media (prefers-reduced-motion: reduce) {
   .hawk-throughput-chart g > rect, .hawk-throughput-node-label, .hawk-throughput-table tbody tr > * { transition: none; }
 }
+
+.hawk-throughput-fields{display:grid;gap:12px;padding:14px 16px;background:#f7f9fc;border:1px solid #e6edf5;border-radius:8px}
+.hawk-throughput-fields h4{margin:0 0 5px;font-size:13px}
+.hawk-throughput-fields section>span,.hawk-throughput-fields>span{color:#526176}
+.hawk-throughput-fields dl{display:grid;gap:8px;margin:0}
+.hawk-throughput-fields dl>div{display:grid;grid-template-columns:minmax(88px,25%) 1fr;gap:12px}
+.hawk-throughput-fields dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+
+.hawk-throughput-tabs{min-height:0;flex:1}
+.hawk-throughput-tabs .ant-tabs-content-holder{min-height:0;overflow:auto}
+.hawk-throughput-tabs .hawk-throughput-table-scroll{max-height:380px}

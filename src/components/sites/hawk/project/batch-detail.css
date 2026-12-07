@@ -57,3 +57,6 @@
 .hawk-batch-retry-status strong, .hawk-batch-retry-status > span { flex: none; }
 .hawk-batch-retry-status .ant-progress { flex: 1; min-width: 70px; margin: 0; }
 @media (max-width: 610px) { .hawk-batch-retry-status { flex-wrap: wrap; } }
+
+.hawk-batch-node-config-link{padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
+.hawk-batch-node-config-link:hover,.hawk-batch-node-config-link:focus-visible{color:#1677ff}

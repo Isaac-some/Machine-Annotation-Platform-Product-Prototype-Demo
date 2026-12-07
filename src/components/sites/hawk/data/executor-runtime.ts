@@ -8,7 +8,7 @@ import { publishedFlowId } from './mock-pipelines';
 import { batchSuccessRate, executorSettings, validateExecutorSettings, type ExecutorSettings } from './executor-settings';
 import { hasBlockingBatchIssues } from './batch-common';
 
-export type PublishedGraph = { nodes: { id: string; data: { operatorId: string; kind?: string; label: string; readOnly?: boolean } }[]; edges?: { source: string; target: string }[] };
+export type PublishedGraph = { nodes: { id: string; data: { operatorId: string; kind?: string; label: string; readOnly?: boolean; config?: Record<string, unknown> } }[]; edges?: { source: string; target: string }[] };
 export type ExecutorAction = 'start' | 'pause' | 'resume' | 'end' | 'confirm' | 'retry' | 'finish-batch';
 const copy = (workspace: LocalWorkspace): LocalWorkspace => JSON.parse(JSON.stringify(workspace)) as LocalWorkspace;
 const timestamp = () => new Date().toLocaleString('sv-SE', { hour12: false });
@@ -23,7 +23,7 @@ function orderedNodes(graph?: PublishedGraph): BatchNode[] {
     ordered.push(remaining.splice(index, 1)[0]);
   }
   return ordered.filter(node => node.data.operatorId !== 'control.start' && node.data.kind !== 'result' && !node.data.readOnly)
-    .map((node, index) => ({ seq: index + 1, name: node.data.label, status: '待处理', cost: '¥ -' }));
+    .map((node, index) => ({ seq: index + 1, name: node.data.label, operatorId: node.data.operatorId, config: node.data.config, status: '待处理', cost: '¥ -' }));
 }
 
 /** Materialize each executor's own batch exactly once. Never read mutable drafts. */
@@ -278,6 +278,6 @@ export function cloneExecutor(workspace: LocalWorkspace, sourceId: string, optio
     streamPolicy: options.includeConfiguration && source.streamPolicy ? { ...source.streamPolicy, costLimitCents: undefined } : undefined,
     cidSourceKind: options.includeInput ? source.cidSourceKind : undefined, input: options.includeInput ? source.input : undefined, inputCount: options.includeInput ? source.inputCount : undefined, resourceType: options.includeInput ? source.resourceType : undefined };
   next.executors.push(cloned);
-  const snapshots = Object.fromEntries(flows.map((flow, index) => [flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`, { nodes: (executorBatches(workspace, source)[index]?.nodes ?? []).map(node => ({ id: String(node.seq), data: { operatorId: 'clone-snapshot', label: node.name } })) }]));
+  const snapshots = Object.fromEntries(flows.map((flow, index) => [flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`, { nodes: (executorBatches(workspace, source)[index]?.nodes ?? []).map(node => ({ id: String(node.seq), data: { operatorId: node.operatorId ?? 'clone-snapshot', label: node.name, config: options.includeConfiguration ? node.config : undefined } })) }]));
   return initializeExecutor(next, id, snapshots);
 }

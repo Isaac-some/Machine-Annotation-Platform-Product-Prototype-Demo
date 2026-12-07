@@ -37,6 +37,10 @@ export const NODE_STATUS: Record<BatchNode["status"], { color: string; bg: strin
 };
 
 export interface BatchNode {
+  operatorId?: string;
+  inputFields?: string[];
+  outputFields?: string[];
+  config?: Record<string, unknown>;
   seq: number;
   name: string;
   status: "待处理" | "处理中" | "已完成" | "失败" | "已暂停";
@@ -120,13 +124,13 @@ export interface BatchSystemConfig {
 /** DAG 节点模板（演示用中性名称） */
 const nodeSet = (offset = 0): BatchNode[] =>
   [
-    "资源通用入库",
-    "生成签名链接",
-    "生成轻量预览",
-    "标签转换为预填",
-  ].map((name, i) => ({
+    { name: "资源通用入库", inputFields: ["resource_uri"], outputFields: ["rowkey", "tos_path"], config: { 超时时间: 600 } },
+    { name: "生成签名链接", inputFields: ["tos_path"], outputFields: ["signed_url"], config: { 链接有效期: "3600 秒" } },
+    { name: "生成轻量预览", inputFields: ["signed_url"], outputFields: ["preview_url"], config: { 预览尺寸: "640 px" } },
+    { name: "标签转换为预填", inputFields: ["rowkey", "preview_url"], outputFields: ["prefill"], config: { 跳过算子: false } },
+  ].map((node, i) => ({
+    ...node,
     seq: i + 1 + offset,
-    name,
     status: "待处理" as const,
     cost: "¥ -",
   }));
