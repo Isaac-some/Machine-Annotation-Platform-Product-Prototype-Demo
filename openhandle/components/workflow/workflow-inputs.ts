@@ -50,7 +50,7 @@ export function inferGraphInputs(nodes: BoundaryNode[], edges: { source: string;
     for (const field of node.inputs) {
       const saved = node.mappings[field.key];
       const isStartBinding = saved?.sourceType === 'upstream' && saved.sourceNodeId === startId;
-      if (saved && saved.sourceType !== 'parameter' && !isStartBinding) {
+      if (saved && (!isStartBinding || saved.explicitWorkflowInput)) {
         requirements.push({ nodeId: node.id, field, binding: saved, suppliedUpstream: false });
         continue;
       }

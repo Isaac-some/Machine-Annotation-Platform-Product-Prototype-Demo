@@ -25,6 +25,8 @@ export type TrialNode = {
   inputs: OperatorField[]; outputs: OperatorField[]; config: Record<string, WorkflowConfigValue>;
   mappings: Record<string, FieldMapping>; outputShape?: OutputShapeField[];
   outputRoot?: string;
+  inputSourceKeys?: Record<string, string>;
+  outputSourceKeys?: Record<string, string>;
 };
 export type NodeTrialRecord = {
   nodeId: string; status: "queued" | "running" | "succeeded" | "failed" | "unexecuted";
@@ -112,22 +114,27 @@ export function simulateTrial(nodes: TrialNode[], edges: { source: string; targe
         record.config = resolveConfig(node.config, records);
         if (node.id === failureNode) throw new Error("本轮演示返回不符合配置的输出结构");
         if (node.config["跳过"]) throw new Error("本地演示暂不支持跳过算子，请关闭跳过设置后重试");
+        const operatorInputs = node.inputSourceKeys
+          ? Object.fromEntries(Object.entries(record.inputs).map(([key, value]) => [node.inputSourceKeys?.[key] ?? key, value]))
+          : record.inputs;
         if (node.operatorId === 'control.rowkey') {
-          const path = record.inputs.tos_path;
+          const path = operatorInputs.tos_path;
           if (typeof path !== 'string' || !path.trim()) throw new Error('生成 rowkey 需要一个非空文件路径；多个切片请先明确选择一项');
           // An injective encoding keeps equal paths stable without hash collisions or random keys.
           record.outputs = { rowkey: `rk:path:${encodeURIComponent(path)}`, tos_path: path };
         } else if (node.operatorId === "demo.vod.upload.tos") {
           if (sample.source !== "cid" && !sample.dataRecord && !sample.type.startsWith("video/")) throw new Error("视频转存需要视频资源，请更换所选文件");
-          if (typeof record.inputs.vid !== "string") throw new Error("视频转存缺少本轮 vid");
-          record.outputs = { tos_path: `tos://demo/${encodeURIComponent(record.inputs.vid)}/${encodeURIComponent(sample.name)}` };
+          if (typeof operatorInputs.vid !== "string") throw new Error("视频转存缺少本轮 vid");
+          record.outputs = { tos_path: `tos://demo/${encodeURIComponent(operatorInputs.vid)}/${encodeURIComponent(sample.name)}` };
         } else if (node.operatorId === 'demo.tos.list') {
-          if (typeof record.inputs.dir !== 'string' || !record.inputs.dir.startsWith('tos://')) throw new Error('遍历 TOS 目录需要上传后的 TOS 路径');
+          if (typeof operatorInputs.dir !== 'string' || !operatorInputs.dir.startsWith('tos://')) throw new Error('遍历 TOS 目录需要上传后的 TOS 路径');
           // One-file trial: demonstrate only the uploaded file, without listing a real bucket.
           record.outputs = { tos_path: sample.values.tos_path };
         } else if (["demo.ai-platform.gemini", "demo.ai-platform.deepseek", "demo.ai-platform.qwen_tmp1"].includes(node.operatorId)) {
-          if (!node.outputShape && node.outputRoot) {
-            record.outputs = { [node.outputRoot]: `${sample.name} · ${String(node.config['提示词'] || '内容理解结果')}（本地演示）` };
+          if (!node.outputShape && (node.outputRoot || node.outputSourceKeys)) {
+            const keys = node.outputSourceKeys ? Object.keys(node.outputSourceKeys) : [node.outputRoot!];
+            const value = `${sample.name} · ${String(node.config['提示词'] || '内容理解结果')}（本地演示）`;
+            record.outputs = Object.fromEntries(keys.map(key => [key, value]));
             record.status = 'succeeded';
             continue;
           }
@@ -137,6 +144,14 @@ export function simulateTrial(nodes: TrialNode[], edges: { source: string; targe
           record.outputs = root ? { [root]: columns } : columns;
         } else {
           throw new Error("此算子尚未提供本地演示数据，未生成输出");
+        }
+        if (node.outputSourceKeys) {
+          const produced = record.outputs ?? {};
+          record.outputs = Object.fromEntries(Object.entries(node.outputSourceKeys)
+            .flatMap(([key, source]) => {
+              const value = (node.outputShape || node.outputRoot) ? produced[key] : produced[source];
+              return value === undefined ? [] : [[key, value]];
+            }));
         }
       }
       record.status = "succeeded";

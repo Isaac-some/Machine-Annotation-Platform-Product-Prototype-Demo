@@ -411,3 +411,16 @@
 
 
 .p2-handoff-purpose{font-weight:600;color:#253c51}.p2-handoff-inspector select{display:block;width:100%;height:38px;margin:8px 0;border:1px solid #cbd6e3;border-radius:6px;padding:6px 9px;background:white;color:#253c51;font-size:13px}.p2-node.is-handoff-neighbor .p2-node-body{border-color:#168bff;box-shadow:0 0 0 3px #168bff22;opacity:1;filter:none}.p2-node.is-handoff-neighbor .p2-node-label{color:#1465ba}.p2-trial-ignored:has(.is-handoff-neighbor){opacity:1}
+
+.p2-field-list h3 small{margin-left:6px;color:#5d6e81;font-weight:400}
+.p2-field-list .p2-dashed-add{margin-top:9px}
+.p2-field-row{padding:8px 0}
+.p2-name-row{display:flex;align-items:center;gap:7px;min-width:0}
+.p2-name-row>input{flex:1;min-width:0;height:32px;font-size:13px}
+.p2-name-row>.p2-copy-field,.p2-field-delete{display:inline-flex;align-items:center;justify-content:center;flex:none;width:25px;height:28px;border-radius:4px}
+.p2-field-delete{color:#b43f4e}
+.p2-field-delete:hover{background:#fff1f2}
+.p2-map-action{flex:none;min-height:28px;padding:2px 5px;color:#126cc3;font-size:13px}
+.p2-map-action:hover{background:#e9f2fb;border-radius:4px}
+.p2-field-source{display:block;margin-top:4px;color:#5d6e81;overflow-wrap:anywhere;font-size:11px}
+.p2-field-source.p2-error{color:#b43f4e}

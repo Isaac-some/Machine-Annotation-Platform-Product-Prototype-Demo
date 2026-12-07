@@ -1,6 +1,7 @@
 import { getOperator, type FieldMapping, type OperatorField, type WorkflowNodeData } from '@/app/lib/workflow';
 import type { Edge, Node } from '@xyflow/react';
 import { workflowOutputFields } from './workflow-outputs';
+import { configuredFields } from './field-rows';
 
 export type LocalGraph = { nodes: Node<WorkflowNodeData>[]; edges: Edge[]; revision?: number };
 export const isSplitOperator = (node: Node<WorkflowNodeData>) => getOperator(node.data.operatorId)?.behavior === 'fanout';
@@ -52,7 +53,7 @@ export function extractSegment(graph: LocalGraph, nodeIds: string[]): LocalGraph
     const mappings: Record<string, FieldMapping> = {};
     Object.entries(node.data.mappings).forEach(([key, binding]) => {
       if (binding.sourceType === 'upstream' && !ids.has(binding.sourceNodeId ?? '')) {
-        const field = getOperator(node.data.operatorId)?.inputs.find(field => field.key === key);
+        const field = configuredFields(node.data, "inputs").find(field => field.key === key);
         if (field && !inputs.some(item => item.key === key)) inputs.push(field);
         mappings[key] = { sourceType: 'upstream', sourceNodeId: startId, sourceField: key };
       } else mappings[key] = binding;
@@ -66,5 +67,5 @@ export function extractSegment(graph: LocalGraph, nodeIds: string[]): LocalGraph
 }
 
 export function declaredOutputs(graph: LocalGraph): string[] {
-  return workflowOutputFields(graph.nodes.map(node => ({ id: node.id, ...node.data, outputs: getOperator(node.data.operatorId)?.outputs ?? [] })), graph.edges).map(field => field.key);
+  return workflowOutputFields(graph.nodes.map(node => ({ id: node.id, ...node.data, outputs: configuredFields(node.data, "outputs") })), graph.edges).map(field => field.key);
 }

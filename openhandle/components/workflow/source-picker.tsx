@@ -5,8 +5,8 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown, Layers, Search } from "lucide-react";
 
 export type SourceOption = { value: string; nodeId: string; nodeLabel: string; field: string; type: string; compatible: boolean };
-export function SourcePicker({ id, value, options, disabled, onChange, onPreview, fixedLabel = "固定值", allowFixed = true }: {
-  id: string; value: string; options: SourceOption[]; disabled?: boolean; fixedLabel?: string; allowFixed?: boolean;
+export function SourcePicker({ id, value, options, disabled, onChange, onPreview, fixedLabel = "固定值", allowFixed = true, field }: {
+  id: string; field?: string; value: string; options: SourceOption[]; disabled?: boolean; fixedLabel?: string; allowFixed?: boolean;
   onChange: (value: string) => void; onPreview: (id: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -51,16 +51,16 @@ export function SourcePicker({ id, value, options, disabled, onChange, onPreview
   }, [open, onPreview]);
   const commit = (next: string) => { onChange(next); close(); trigger.current?.focus(); };
   const groups = [...new Set(filtered.map((option) => option.nodeId))];
-  return <><button ref={trigger} id={id} type="button" className={`p2-source-trigger ${value && !selected && value !== "fixed" ? "invalid" : ""}`} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => open ? close() : show()}>
-    <span>{selected ? <><Layers size={14} /><strong>{selected.nodeLabel}</strong><span className="p2-source-divider">{selected.value === "workflow-input" ? "待校验" : "输出字段"}</span><code>{selected.field}</code></> : value === "fixed" && allowFixed ? fixedLabel : value ? "来源已失效 · 请重新选择" : "选择上游输出，或由工作流输入提供"}</span><ChevronDown size={15} />
+  return <><button ref={trigger} id={id} type="button" className={field ? "p2-map-action" : `p2-source-trigger ${value && !selected && value !== "fixed" ? "invalid" : ""}`} aria-label={field && `映射 ${field}`} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => open ? close() : show()}>
+    {field ? "映射" : <><span>{selected ? <><Layers size={14} /><strong>{selected.nodeLabel}</strong><span className="p2-source-divider">{selected.value === "workflow-input" ? "待校验" : "输出字段"}</span><code>{selected.field}</code></> : value === "fixed" && allowFixed ? fixedLabel : value ? "来源已失效 · 请重新选择" : "选择上游输出，或由工作流输入提供"}</span><ChevronDown size={15} /></>}
   </button>{open && createPortal(<div ref={menu} className="p2-source-menu" style={rect} onKeyDown={(event) => {
     if (event.key === "Escape") { event.preventDefault(); close(); trigger.current?.focus(); }
     const count = filtered.length + (allowFixed ? 1 : 0);
     if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); if (!count) return; const next = (cursor + (event.key === "ArrowDown" ? 1 : -1) + count) % count; setCursor(next); onPreview(filtered[next]?.nodeId ?? null); document.getElementById(`${id}-option-${next}`)?.scrollIntoView({ block: "nearest" }); }
-    if (event.key === "Enter") { event.preventDefault(); const next = filtered[cursor]?.value ?? (allowFixed ? "fixed" : null); if (next) commit(next); }
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); const next = filtered[cursor]?.value ?? (allowFixed ? "fixed" : null); if (next && (!field || (filtered[cursor]?.compatible ?? true))) commit(next); }
     if (event.key === "Tab") close();
   }}><div className="p2-source-menu-search"><Search size={15} /><input autoFocus aria-label="搜索上游节点或字段" aria-controls={`${id}-options`} aria-activedescendant={`${id}-option-${cursor}`} role="combobox" aria-expanded placeholder="搜索节点名称或输出字段" value={query} onChange={(event) => { setQuery(event.target.value); setCursor(0); onPreview(null); }} /></div><p>指向选项时，左侧画布会标出来源节点</p><div className="p2-source-options" role="listbox" aria-label="输入来源" id={`${id}-options`}>
-    {groups.map((nodeId) => <div key={nodeId} className="p2-source-group"><h4><Layers size={13} />来自「{filtered.find((option) => option.nodeId === nodeId)!.nodeLabel}」</h4>{filtered.filter((option) => option.nodeId === nodeId).map((option) => { const index = filtered.indexOf(option); return <button type="button" role="option" tabIndex={-1} aria-selected={option.value === value} className={cursor === index ? "highlighted" : ""} id={`${id}-option-${index}`} key={option.value} onPointerEnter={() => { setCursor(index); onPreview(option.nodeId); }} onClick={() => commit(option.value)}><code>{option.value === "workflow-input" ? `由工作流输入提供：${option.field}` : option.field}</code><small>{option.value === "workflow-input" ? "校验时补齐" : option.type}{option.compatible ? "" : " · 需转换"}</small>{option.value === value && <Check size={14} />}</button>; })}</div>)}
+    {groups.map((nodeId) => <div key={nodeId} className="p2-source-group"><h4><Layers size={13} />来自「{filtered.find((option) => option.nodeId === nodeId)!.nodeLabel}」</h4>{filtered.filter((option) => option.nodeId === nodeId).map((option) => { const index = filtered.indexOf(option); return <button type="button" role="option" tabIndex={-1} aria-selected={option.value === value} className={cursor === index ? "highlighted" : ""} id={`${id}-option-${index}`} key={option.value} onPointerEnter={() => { setCursor(index); onPreview(option.nodeId); }} aria-disabled={field && !option.compatible ? true : undefined} onClick={() => { if (!field || option.compatible) commit(option.value); }}><code>{option.value === "workflow-input" ? `由工作流输入提供：${option.field}` : option.field}</code><small>{option.value === "workflow-input" ? "校验时补齐" : field && /^(string|unknown)$/i.test(option.type) ? "" : option.type}{option.compatible ? "" : " · 需转换"}</small>{option.value === value && <Check size={14} />}</button>; })}</div>)}
     {!filtered.length && <p>没有匹配的上游字段</p>}{allowFixed && <button type="button" role="option" aria-selected={value === "fixed"} tabIndex={-1} className={cursor === filtered.length ? "highlighted" : ""} id={`${id}-option-${filtered.length}`} onPointerEnter={() => { setCursor(filtered.length); onPreview(null); }} onClick={() => commit("fixed")}>使用{fixedLabel}{value === "fixed" && <Check size={14} />}</button>}
   </div></div>, document.body)}</>;
 }

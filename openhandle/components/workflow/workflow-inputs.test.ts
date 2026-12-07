@@ -25,6 +25,21 @@ describe("workflow input boundary", () => {
     expect(result.fields.map(field => field.key)).toEqual(['vid']);
     expect(result.mappings).toContainEqual({ nodeId: 'ai', key: 'tos_path', sourceNodeId: 'near', sourceField: 'tos_path' });
   });
+  it("keeps a manually chosen workflow input when an upstream producer has the same field", () => {
+    const links = [{ source: "start", target: "producer" }, { source: "producer", target: "consumer" }];
+    const upstream = [
+      { id: "start", inputs: [], outputs: [vid], mappings: {} },
+      { id: "producer", inputs: [], outputs: [vid], mappings: {} },
+    ];
+    const consumer = { id: "consumer", inputs: [vid], outputs: [] };
+    const pending = inferGraphInputs([...upstream, { ...consumer, mappings: { vid: { sourceType: "parameter" } } }], links, "start", [vid]);
+    expect(pending.mappings).toEqual([{ nodeId: "consumer", key: "vid", sourceNodeId: "start", sourceField: "vid" }]);
+    const validated = inferGraphInputs([...upstream, {
+      ...consumer, mappings: { vid: { sourceType: "upstream", sourceNodeId: "start", sourceField: "vid", explicitWorkflowInput: true } },
+    }], links, "start", [vid]);
+    expect(validated.fields).toEqual([vid]);
+    expect(validated.mappings).toEqual([]);
+  });
   it("derives only unsupplied inputs and deduplicates identical requirements", () => {
     const result = deriveWorkflowInputs([
       { nodeId: "transfer", field: vid, suppliedUpstream: false },

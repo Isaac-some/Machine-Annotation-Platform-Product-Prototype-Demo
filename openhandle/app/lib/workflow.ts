@@ -85,16 +85,22 @@ export interface FlowDefinition {
 
 export interface FieldMapping {
   sourceType: "upstream" | "parameter" | "fixed" | "system";
+  explicitWorkflowInput?: true;
   sourceNodeId?: string;
   sourceField?: string;
   value?: string;
 }
+
+export type FieldDirection = "inputs" | "outputs";
+export type FieldRow = { key: string; definition?: OperatorField; draftBinding?: FieldMapping | null };
+export type FieldRows = Partial<Record<FieldDirection, FieldRow[]>>;
 
 export interface WorkflowNodeData extends Record<string, unknown> {
   operatorId: string;
   label: string;
   kind: OperatorDefinition["kind"] | "flow";
   mappings: Record<string, FieldMapping>;
+  fieldRows?: FieldRows;
   config: Record<string, WorkflowConfigValue>;
   validationCount: number;
   runState?: "idle" | "queued" | "running" | "pending" | "succeeded" | "failed";

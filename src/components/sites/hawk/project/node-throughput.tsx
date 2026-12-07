@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Button, Drawer, Empty, InputNumber, Slider, Space, Tabs, Tag, Tooltip } from 'antd';
+import { CopyOutlined } from '@ant-design/icons';
+import { Button, Drawer, Empty, Input, InputNumber, Slider, Space, Tabs, Tag, Tooltip, message } from 'antd';
 import operators from '../../../../../openhandle/app/data/operators.json';
 import type { BatchNode, BatchRow, NodeSpeedConfig } from '../data/mock-batches';
 import './node-throughput.css';
@@ -197,6 +198,11 @@ export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, 
   const id = useId();
   const [draft, setDraft] = useState<NodeSpeedConfig>(settings ?? {});
   const operator = nodeOperator(node);
+  const [fieldMessage, messageHolder] = message.useMessage();
+  const copyField = async (key: string) => {
+    try { await navigator.clipboard.writeText(key); fieldMessage.success("已复制字段名"); }
+    catch { fieldMessage.error("复制失败，请选择字段名后复制"); }
+  };
   const advancedFields = Object.entries(node.config ?? {}).filter(([key, value]) =>
     value !== undefined && value !== '' && !/qps|并发|concurrency/i.test(key) && !/^(输入字段|输出字段|工作流输入字段)$/.test(key),
   );
@@ -208,19 +214,22 @@ export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, 
       {editable && <Button type="primary" disabled={!changed || invalidSpeed(draft, demo)}
         onClick={() => { if (onSave(draft)) onClose(); }}>保存配置</Button>}
     </div>}>
+    {messageHolder}
     <Tabs defaultActiveKey="basic" items={[
       { key: 'basic', label: '基础配置', children: <div className="hawk-node-config-content">
-        <div className="hawk-throughput-fields">
-          {(['inputs', 'outputs'] as const).map(direction => {
-            const keys = (direction === 'inputs' ? node.inputFields : node.outputFields) ??
-              operator?.[direction]?.map(field => field.key);
-            return <section key={direction}>
-              <h4>{direction === 'inputs' ? '输入字段' : '输出字段'}</h4>
-              {keys?.length ? <Space wrap size={4}>{keys.map(key => <Tag key={key}>{key}</Tag>)}</Space>
-                : <span>{keys ? '无声明字段' : '此节点快照未包含字段定义'}</span>}
-            </section>;
-          })}
-        </div>
+        {(['inputs', 'outputs'] as const).map(direction => {
+          const label = direction === 'inputs' ? '输入字段' : '输出字段';
+          const keys = (direction === 'inputs' ? node.inputFields : node.outputFields) ??
+            operator?.[direction]?.map(field => field.key);
+          return <section key={direction} className="hawk-node-fields" aria-label={label}>
+            <h4>{label}{keys && <small>{keys.length} 项</small>}</h4>
+            {keys?.length ? keys.map((key, index) => <div className="hawk-node-field-row" key={`${key}-${index}`}>
+              <Input aria-label={`${label}名 ${index + 1}`} value={key} readOnly />
+              <Button type="text" aria-label={`复制${label} ${key}`} icon={<CopyOutlined />}
+                onClick={() => { void copyField(key); }} />
+            </div>) : <p>{keys ? '无声明字段' : '此节点快照未包含字段定义'}</p>}
+          </section>;
+        })}
         <div className="hawk-node-config-speed">
           {SPEED_FIELDS.map(field => <div key={field.key}>
             <label htmlFor={`${id}-${field.key}`}>{field.label}</label>

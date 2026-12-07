@@ -1,7 +1,8 @@
-import { getOperator, type OperatorField } from '@/app/lib/workflow';
+import type { OperatorField } from '@/app/lib/workflow';
 import { publicationSegments, trialSegment, isSplitOperator, type LocalGraph } from './local-publish-model';
 import { trialValueAt, type TrialSample } from './trial-run';
 import { outputColumnPath } from './output-schema';
+import { configuredFields } from './field-rows';
 
 export type HandoffBinding = {
   targetNodeId: string; targetField: string; sourceField: string;
@@ -45,7 +46,7 @@ function reachable(graph: LocalGraph, source: string, target: string, allowed?: 
 /** Requirements retain the original producer even when the trial excludes it. */
 function groupRequirements(graph: LocalGraph, ids: Set<string>): HandoffRequirement[] {
   return graph.nodes.filter(node => ids.has(node.id)).flatMap(node => {
-    const inputs = getOperator(node.data.operatorId)?.inputs ?? [];
+    const inputs = configuredFields(node.data, "inputs");
     return inputs.filter(field => !field.system).flatMap(field => {
       const binding = node.data.mappings[field.key];
       if (binding?.sourceType === 'fixed' || binding?.sourceType === 'system' || binding?.sourceType === 'upstream' && ids.has(binding.sourceNodeId ?? '')) return [];
@@ -122,7 +123,7 @@ export function handoffOutputFields(graph: LocalGraph, nodeId: string, seen = ne
     const incoming = graph.edges.find(edge => edge.target === nodeId);
     return incoming ? handoffOutputFields(graph, incoming.source, seen) : [];
   }
-  let fields = getOperator(source.data.operatorId)?.outputs ?? [];
+  let fields = configuredFields(source.data, "outputs");
   if (source.data.operatorId === 'control.start') {
     try { fields = JSON.parse(String(source.data.config['工作流输入字段'] ?? '[]')); } catch { return []; }
     return Array.isArray(fields) ? fields : [];

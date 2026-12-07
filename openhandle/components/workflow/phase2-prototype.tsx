@@ -22,11 +22,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   createNode, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules,
-  type FieldMapping, type OperatorField,
+  type FieldDirection, type FieldMapping, type FieldRow, type OperatorField,
   type WorkflowNodeData, type WorkflowConfigValue,
 } from "@/app/lib/workflow";
 import { FloatingDock } from "@/components/ui/floating-dock";
 import { SourcePicker } from "./source-picker";
+import { configuredFields, declaredFieldRows, draftInputRows, fieldListConfigKey, fieldRowError, fieldsFromRows, nodeFieldRows } from "./field-rows";
 import { BasicLibrary } from './basic-library';
 import { LocalPublish } from './local-publish';
 import { publicationSegments, trialSegment, isSplitOperator } from './local-publish-model';
@@ -119,7 +120,7 @@ function initialGraph(): Snapshot {
 function getFlow(data: PhaseData) { return flowSource.find((f) => f.id === data.flowId && (!data.flowVersion || f.version === data.flowVersion)); }
 function inputFields(data: PhaseData): OperatorField[] {
   const flow = getFlow(data);
-  return getOperator(flow?.nodes[0]?.operatorId ?? data.operatorId)?.inputs ?? [];
+  return configuredFields(data, "inputs", flow?.nodes[0]?.operatorId);
 }
 function outputShape(data: PhaseData): OutputShapeField[] {
   if (!data.purpose || data.purpose !== "understanding") return [];
@@ -129,14 +130,17 @@ function outputShape(data: PhaseData): OutputShapeField[] {
   } catch { /* Keep the sample structure visible if an old draft has no structure yet. */ }
   return clone(defaultOutputShape);
 }
+function declaredOutputs(data: PhaseData) {
+  const flow = getFlow(data);
+  return configuredFields(data, "outputs", flow?.nodes.at(-1)?.operatorId);
+}
 function outputFields(data: PhaseData): OperatorField[] {
   if (data.operatorId === "control.start") {
     try { return JSON.parse(String(data.config["工作流输入字段"] ?? "[]")) as OperatorField[]; }
     catch { return []; }
   }
-  const flow = getFlow(data);
-  const declared = getOperator(flow?.nodes.at(-1)?.operatorId ?? data.operatorId)?.outputs ?? [];
-  if (data.purpose !== "understanding") return declared;
+  const declared = declaredOutputs(data);
+  if (data.purpose !== "understanding" || !declared.length) return declared;
   const base = declared[0];
   return [...declared, ...outputShape(data).filter((field) => field.key.trim()).map((field) => ({ key: outputColumnPath(field.key, base?.key), type: field.type, semanticType: `field.json.${field.key}`, cardinality: field.type === "List" ? "many" : "one" }))];
 }
@@ -155,7 +159,7 @@ function upstreamOf(id: string, nodes: PhaseNode[], edges: PhaseEdge[]) {
   walk(id); return nodes.filter((n) => seen.has(n.id) && !n.data.readOnly);
 }
 function basicOutputFields(nodes: PhaseNode[], edges: PhaseEdge[], endId?: string) {
-  try { return workflowOutputFields(nodes.map(node => ({ id: node.id, ...node.data, outputs: getOperator(node.data.operatorId)?.outputs ?? [] })), edges, endId); }
+  try { return workflowOutputFields(nodes.map(node => ({ id: node.id, ...node.data, outputs: declaredOutputs(node.data) })), edges, endId); }
   catch { return []; } // Invalid graphs remain visible; validation reports connectivity/cycles.
 }
 function referenceFields(data: PhaseData) {
@@ -269,7 +273,9 @@ function prepareGraphInputs(nodes: PhaseNode[], edges: PhaseEdge[]) {
   const fields = [...inferred.fields, ...referenced.filter(field => !inferred.fields.some(item => item.key === field.key))];
   const next = nodes.map(node => ({ ...node, data: { ...node.data,
     config: node.id === start.id ? { ...node.data.config, 工作流输入字段: JSON.stringify(fields) } : node.data.config,
-    mappings: { ...node.data.mappings, ...Object.fromEntries(inferred.mappings.filter(binding => binding.nodeId === node.id).map(binding => [binding.key, { sourceType: 'upstream' as const, sourceNodeId: binding.sourceNodeId, sourceField: binding.sourceField }])) },
+    mappings: { ...node.data.mappings, ...Object.fromEntries(inferred.mappings.filter(binding => binding.nodeId === node.id).map(binding => [binding.key, { sourceType: 'upstream' as const, sourceNodeId: binding.sourceNodeId, sourceField: binding.sourceField,
+      ...(node.data.mappings[binding.key]?.sourceType === 'parameter' ? { explicitWorkflowInput: true as const } : {}),
+    }])) },
   } }));
   return { nodes: next, fields, conflicts: inferred.conflicts };
 }
@@ -601,7 +607,29 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (id === selectedId) { if (id === null) choose(null); return; }
     choose(id);
   };
-  const assembledDraft = () => draft ? { ...draft, config: { ...draft.config, "聚合字段": aggregateRows.join(",") } } : null;
+  const assembledDraft = () => {
+    if (!draft) return null;
+    const config: PhaseData["config"] = { ...draft.config, "聚合字段": aggregateRows.join(",") };
+    for (const direction of ["inputs", "outputs"] as const) {
+      const rows = draft.fieldRows?.[direction];
+      const key = fieldListConfigKey(direction);
+      if (rows && op?.config.some(field => field.key === key)) {
+        config[key] = rows.filter(row => !row.definition?.system).map(row => row.key);
+      }
+    }
+    if (!draft.fieldRows?.inputs) return { ...draft, config };
+    const oldKeys = new Set(selected ? inputFields(selected.data).map(field => field.key) : []);
+    const editedKeys = new Set(draft.fieldRows.inputs.map(row => row.key));
+    const mappings: Record<string, FieldMapping> = Object.fromEntries(
+      Object.entries(draft.mappings).filter(([key]) => !oldKeys.has(key) && !editedKeys.has(key)),
+    );
+    const inputs = draftInputRows(draft.fieldRows.inputs, draft.mappings).map(({ key, definition, draftBinding }) => {
+      if (draftBinding) mappings[key] = draftBinding.sourceType === "parameter" ? { ...draftBinding, value: key } : draftBinding;
+      return { key, definition };
+    });
+    return { ...draft, config, mappings, fieldRows: { ...draft.fieldRows, inputs } };
+  };
+  const draftFieldError = Object.values(draft?.fieldRows ?? {}).map(fieldRowError).find(Boolean);
   const saveConfig = () => {
     if (handoffDraft && inspectedEdge) {
       const nextEdges = edges.map(edge => edge.id === inspectedEdge ? { ...edge, data: { ...edge.data, trialHandoff: clone(handoffDraft) } } : edge);
@@ -611,9 +639,12 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       return { nodes, edges: nextEdges };
     }
     if (!draft || !selectedId) return;
-    capture(); setNodes((ns) => ns.map((n) => n.id === selectedId ? { ...n, data: assembledDraft()! } : n));
+    if (draftFieldError) { setNotice(draftFieldError); return; }
+    const data = assembledDraft()!;
+    const nextNodes = nodes.map(node => node.id === selectedId ? { ...node, data } : node);
+    capture(); setNodes(nextNodes); setDraft(data);
     setDraftChanged(false); changed(); setNotice("配置已保存");
-    return { nodes: nodes.map(node => node.id === selectedId ? { ...node, data: assembledDraft()! } : node), edges };
+    return { nodes: nextNodes, edges };
   };
   const updateDraft = (updater: (d: PhaseData) => PhaseData) => { setDraft((d) => d ? updater(d) : d); setDraftChanged(true); };
   const config = (key: string, value: WorkflowConfigValue) => updateDraft((d) => ({ ...d, config: { ...d.config, [key]: value } }));
@@ -782,10 +813,12 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     timers.current.forEach(window.clearTimeout); timers.current = [];
     const active = executionGraph.nodes.filter((node) => !node.data.readOnly);
     const failureNode = failureDemo ? active.find((node) => node.data.purpose)?.id : undefined;
+    const sourceKeys = (data: PhaseData, direction: FieldDirection) => data.fieldRows?.[direction] &&
+      Object.fromEntries(data.fieldRows[direction].map(row => [row.key, row.definition?.key ?? row.key]));
     const result = simulateTrial(active.map((node) => ({
       id: node.id, label: node.data.label, operatorId: node.data.operatorId, kind: node.data.kind,
       inputs: inputFields(node.data), outputs: outputFields(node.data), config: lean ? Object.fromEntries(Object.entries(node.data.config).filter(([key]) => key !== 'AI输出结构')) : node.data.config,
-      mappings: node.data.mappings, outputRoot: node.data.purpose === "understanding" ? getOperator(node.data.operatorId)?.outputs[0]?.key : undefined, outputShape: !lean && node.data.purpose === "understanding" ? outputShape(node.data) : undefined,
+      mappings: node.data.mappings, inputSourceKeys: sourceKeys(node.data, "inputs"), outputSourceKeys: sourceKeys(node.data, "outputs"), outputRoot: node.data.purpose === "understanding" ? declaredOutputs(node.data)[0]?.key : undefined, outputShape: !lean && node.data.purpose === "understanding" ? outputShape(node.data) : undefined,
     })), executionGraph.edges, executionSample, failureNode);
     const snapshot: Run = {
       // This identity is allocated only by the user-triggered startRun handler.
@@ -861,7 +894,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     try { await navigator.clipboard.writeText(referenceToken(reference)); setNotice(`已完整复制 ${referenceToken(reference)}，可粘贴到配置${diagnoserEnabled ? "或诊断输入区" : ""}`); }
     catch { setNotice("复制失败，请聚焦该字段后按 Ctrl/Cmd+C 重试"); }
   };
-  const fieldCopyButton = (nodeId: string, direction: "inputs" | "outputs" | "csv", path: string) => <button type="button" className="p2-copy-field" aria-label={`复制${direction === "csv" ? "CSV 表头" : direction === "inputs" ? "输入字段" : "输出字段"} ${path}`} title={`完整复制 ${direction === "csv" ? `{csv.${path}}` : `{${nodeId}.${direction}.${path}}`}`} onClick={() => copyField(nodeId, direction, path)} onCopy={(event) => { const ref = createFieldReference(clipboardContext, nodeId, direction, path); if (ref) { event.preventDefault(); event.stopPropagation(); event.clipboardData.setData("text/plain", referenceToken(ref)); setNotice("已复制完整字段引用"); } }}><code>{path}</code><Copy size={12} /></button>;
+  const fieldCopyButton = (nodeId: string, direction: "inputs" | "outputs" | "csv", path: string, iconOnly = false) => <button type="button" className="p2-copy-field" aria-label={`复制${direction === "csv" ? "CSV 表头" : direction === "inputs" ? "输入字段" : "输出字段"} ${path}`} title={`完整复制 ${direction === "csv" ? `{csv.${path}}` : `{${nodeId}.${direction}.${path}}`}`} onClick={() => copyField(nodeId, direction, path)} onCopy={(event) => { const ref = createFieldReference(clipboardContext, nodeId, direction, path); if (ref) { event.preventDefault(); event.stopPropagation(); event.clipboardData.setData("text/plain", referenceToken(ref)); setNotice("已复制完整字段引用"); } }}>{!iconOnly && <code>{path}</code>}<Copy size={iconOnly ? 14 : 12} /></button>;
   const fieldPreview = (value: string) => {
     if (!(value.match(referencePattern)?.length)) return null;
     const sampleValue = (reference: NodeReference, seen = new Set<string>()): string | undefined => {
@@ -1025,17 +1058,97 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       <button type="button" aria-current={inspectorTab === "advanced" ? "page" : undefined} onClick={() => setInspectorTab("advanced")}>高级配置</button>
     </nav>;
 
+    const renderLeanFields = (direction: FieldDirection, label: string, derived?: OperatorField[]) => {
+      const flow = getFlow(draft);
+      const operatorId = (direction === "inputs" ? flow?.nodes[0] : flow?.nodes.at(-1))?.operatorId;
+      const declared = derived ? declaredFieldRows(derived) : nodeFieldRows(draft, direction, operatorId);
+      const rows = !derived && direction === "inputs" ? draftInputRows(declared, draft.mappings) : declared;
+      const rowkey = draft.operatorId === "control.rowkey";
+      const editable = !derived && !draft.readOnly && !draft.flowId && !rowkey;
+      const start = nodes.find(node => node.data.operatorId === "control.start");
+      const sources = direction === "inputs" && !draft.readOnly
+        ? upstreamOf(selectedId, nodes, edges).flatMap(node => availableOutputFields(node.id, nodes, edges).map(field => ({ node, field })))
+        : [];
+      const committed = selected ? referenceFields(selected.data)[direction] : [];
+      const setRows = (next: FieldRow[]) => updateDraft(data => ({
+        ...data, fieldRows: { ...data.fieldRows, [direction]: next },
+      }));
+      return <section className="p2-field-list" aria-label={label}>
+        <h3>{label} <small>{rows.length} 项</small></h3>
+        {rows.map((row, index) => {
+          const [field] = fieldsFromRows([row], direction);
+          const binding = row.draftBinding;
+          const canEdit = editable && !row.definition?.system;
+          const canMap = direction === "inputs" && field && !field.system && !draft.readOnly && !draft.flowId;
+          const sourceValue = binding?.sourceType === "upstream" ? `${binding.sourceNodeId}|${binding.sourceField}`
+            : binding?.sourceType === "parameter" ? "workflow-input" : binding?.sourceType === "fixed" ? "fixed" : "";
+          const options = canMap ? sources
+            .filter(({ field: output }) => !rowkey || ["string", "url", "file"].includes(output.type.toLowerCase()))
+            .map(({ node, field: output }) => ({
+              value: `${node.id}|${output.key}`, nodeId: node.id, nodeLabel: node.data.label, field: output.key,
+              type: output.type, compatible: fieldsCompatible(output, field),
+            })) : [];
+          const source = options.find(option => option.value === sourceValue);
+          const sourceNode = nodes.find(node => node.id === binding?.sourceNodeId);
+          if (canMap && !rowkey && start) options.push({
+            value: "workflow-input", nodeId: start.id, nodeLabel: "工作流输入（开始节点）",
+            field: row.key, type: field.type, compatible: true,
+          });
+          return <div className="p2-field-row" key={index}>
+            <div className="p2-name-row">
+              <Input id={direction === "inputs" ? `p2-field-${row.key}` : undefined}
+                aria-label={`${label}名 ${index + 1}`} value={row.key} readOnly={!canEdit} placeholder="填写字段名"
+                onChange={event => setRows(rows.map((item, position) => position === index ? { ...item, key: event.target.value } : item))} />
+              {committed.includes(row.key) && fieldCopyButton(selectedId, direction, row.key, true)}
+              {canMap && <SourcePicker id={`p2-map-${index}`} field={row.key} value={sourceValue} options={options}
+                allowFixed={false} onPreview={setPreviewSource} onChange={value => {
+                  if (value === "workflow-input") {
+                    setRows(rows.map((item, position) => position === index
+                      ? { ...item, draftBinding: { sourceType: "parameter", value: row.key } } : item));
+                    return;
+                  }
+                  const option = options.find(item => item.value === value);
+                  if (option) setRows(rows.map((item, position) => position === index ? {
+                    ...item, draftBinding: { sourceType: "upstream", sourceNodeId: option.nodeId, sourceField: option.field },
+                  } : item));
+                }} />}
+              {canEdit && <button type="button" className="p2-field-delete" aria-label={`删除${label} ${row.key || index + 1}`}
+                onClick={() => setRows(rows.filter((_, position) => position !== index))}><Trash2 size={14} /></button>}
+            </div>
+            {binding?.sourceType === "upstream" && <small className={source?.compatible || draft.readOnly ? "p2-field-source" : "p2-field-source p2-error"}>
+              {sourceNode?.data.label ?? binding.sourceNodeId} · 输出 {binding.sourceField}{!source?.compatible && !draft.readOnly && " · 请重新映射"}
+            </small>}
+            {binding?.sourceType === "fixed" && <small className="p2-field-source">固定值 · {binding.value || "未填写"}</small>}
+            {direction === "inputs" && field && !field.system && (binding?.sourceType === "parameter" || !binding && field.required)
+              && <small className="p2-field-source">待校验后追加到开始节点</small>}
+          </div>;
+        })}
+        {editable && <button type="button" className="p2-dashed-add" onClick={() => setRows([...rows, { key: "", ...(direction === "inputs" ? { draftBinding: null } : {}) }])}>
+          <Plus size={14} />新增{label}
+        </button>}
+        {!rows.length && !editable && <p className="p2-field-help">暂无字段</p>}
+      </section>;
+    };
+
     if (lean) return <aside className={`p2-inspector ${wide ? 'wide' : ''}`} aria-label="节点配置抽屉" inert={groupTrialRunning}>
       <header><button aria-label="关闭节点配置" onClick={() => requestChoose(null)}><X size={20} /></button><div><strong>{draft.label}</strong><small>{draft.operatorId}</small></div></header>
       {tabs}
       <div className="p2-inspector-scroll" key={inspectorTab}>
+        {draftFieldError && <p className="p2-error" role="alert">{draftFieldError}</p>}
         {!!missing.length && <div className="p2-callout warning">{missing.map((issue, index) => <p key={index}>{issue.message}</p>)}</div>}
         {inspectorTab === "basic" && <>
-        <section><h3>输入字段</h3><div className="p2-field-tags">{(draft.operatorId === 'control.start' ? outputFields(draft) : inputFields(draft)).map(field => <span key={field.key}><code>{field.key}</code>{field.type !== "String" && <small>{field.type}</small>}</span>)}</div><p className="p2-field-help">校验时沿连线倒推并补齐开始节点输入；本次实际值在试跑结果查看。</p></section>
-        {draft.operatorId === 'control.rowkey' && <section><h3>生成依据</h3><label htmlFor="p2-field-tos_path">文件或切片路径</label><select id="p2-field-tos_path" aria-label="rowkey 生成来源" value={draft.mappings.tos_path?.sourceType === 'upstream' ? `${draft.mappings.tos_path.sourceNodeId}|${draft.mappings.tos_path.sourceField}` : ''} onChange={event => map('tos_path', event.target.value)}><option value="" disabled>选择上游的文件路径字段</option>{upstreamOf(selectedId, nodes, edges).flatMap(source => availableOutputFields(source.id, nodes, edges).filter(field => ['string', 'url', 'file'].includes(field.type.toLowerCase())).map(field => <option key={`${source.id}|${field.key}`} value={`${source.id}|${field.key}`}>{source.data.label} · {field.key}</option>))}</select><p className="p2-field-help">同一路径生成相同 rowkey；不同文件或切片分别生成。</p></section>}
-        <section><h3>输出字段</h3><div className="p2-field-tags output">{(draft.operatorId === 'control.start' ? outputFields(draft) : draft.kind === 'result' ? basicOutputFields(nodes, edges, selectedId) : getOperator(draft.operatorId)?.outputs ?? []).map(field => <span key={field.key}><code>{field.key}</code>{field.type !== "String" && <small>{field.type}</small>}</span>)}</div>{draft.kind === 'result' && <p className="p2-field-help">按执行顺序自动汇总所有相连上游的输出，无需手动配置。</p>}</section>
-        {draft.operatorId === 'control.start' && <Button variant="outline" onClick={() => validateDraft()}>校验工作流输入</Button>}
-        {!draft.readOnly && op?.config.filter(field => /^(输入字段|输出字段)$/.test(field.key)).map(renderConfigField)}
+        {draft.operatorId === "control.start" ? <>
+          {renderLeanFields("outputs", "输入字段", outputFields(draft))}
+          <p className="p2-field-help">校验时沿连线倒推并补齐开始节点输入。</p>
+          <Button variant="outline" onClick={() => validateDraft()}>校验工作流输入</Button>
+        </> : draft.kind === "result" ? <>
+          {renderLeanFields("outputs", "输出字段", basicOutputFields(nodes, edges, selectedId))}
+          <p className="p2-field-help">按执行顺序自动汇总相连上游的输出。</p>
+        </> : <>
+          {renderLeanFields("inputs", "输入字段")}
+          {draft.operatorId === "control.rowkey" && <p className="p2-field-help">同一路径生成相同 rowkey；不同文件或切片分别生成。</p>}
+          {renderLeanFields("outputs", "输出字段")}
+        </>}
         {rateGroup}
         </>}
         {inspectorTab === "advanced" && (draft.readOnly ? <p>引用版本 · 只读</p> : <>
@@ -1043,7 +1156,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
           {op?.description && <p className="p2-purpose-copy">{op.description}</p>}
         </>)}
       </div>
-      <footer><span>{draftChanged ? '配置未保存' : '配置已保存'}</span>{!draft.readOnly && <Button onClick={saveConfig}>保存配置</Button>}</footer>
+      <footer><span>{draftChanged ? '配置未保存' : '配置已保存'}</span>{!draft.readOnly && <Button onClick={saveConfig} disabled={Boolean(draftFieldError)}>保存配置</Button>}</footer>
     </aside>;
     const displayNodes = nodes.map((node) => node.id === selectedId ? { ...node, data: draft } : node);
     const sourceNodes = upstreamOf(selectedId, displayNodes, edges);
@@ -1213,7 +1326,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     {trialDecisionOpen && <Modal title="拆分工作流如何试跑" onClose={() => setTrialDecisionOpen(false)}><TrialScopeSelection groups={(segments ?? []).map(segment => ({ labels: segment.labels, available: segment.nodeIds.some(id => nodes.some(node => node.id === id && !isSplitOperator(node))) }))} onSelect={selectTrialGroup} onClose={() => setTrialDecisionOpen(false)} onExecutor={() => { setTrialDecisionOpen(false); openLocalPublish('trial'); }} /></Modal>}
     {trialLimitOpen && <Modal title="试跑记录已满" onClose={() => setTrialLimitOpen(false)}><p>当前草稿已达到 {TRIAL_LIMIT} 条试跑记录上限。请前往历史试跑，删除不再需要的记录后再开始。</p><p>已保留的记录需先取消保留，才能删除。当前样本和配置会保留。</p><div className="p2-history-dialog-actions"><Button variant="outline" onClick={() => setTrialLimitOpen(false)}>暂不清理</Button><Button onClick={() => { setTrialLimitOpen(false); setDock('history'); setExpandedDock(true); setLibrary(false); }}>前往历史试跑</Button></div></Modal>}
     {notice && <div className="p2-toast" role="status"><Info size={16} />{notice}</div>}
-    {pendingSelection && <Modal title="当前配置尚未保存" onClose={() => setPendingSelection(null)}><p>切换前，保留或放弃本次节点或连线配置。</p><footer><Button variant="outline" onClick={() => setPendingSelection(null)}>继续编辑</Button><Button variant="outline" onClick={() => switchSelection(pendingSelection)}>放弃修改</Button><Button onClick={() => switchSelection(pendingSelection, saveConfig())}>保存并切换</Button></footer></Modal>}
+    {pendingSelection && <Modal title="当前配置尚未保存" onClose={() => setPendingSelection(null)}><p>切换前，保留或放弃本次节点或连线配置。</p><footer><Button variant="outline" onClick={() => setPendingSelection(null)}>继续编辑</Button><Button variant="outline" onClick={() => switchSelection(pendingSelection)}>放弃修改</Button><Button disabled={Boolean(draftFieldError)} onClick={() => { const next = saveConfig(); if (next) switchSelection(pendingSelection, next); }}>保存并切换</Button></footer></Modal>}
     {mappingOpen && <Modal title="连线与字段来源" onClose={() => setMappingOpen(false)}><p>连线表达处理顺序。输入绑定在目标节点抽屉中配置，可搜索全部可达上游字段。</p><p>字段类型或结构不兼容时，需显式使用字段映射／转换；接线不会自动猜测对应关系。</p><footer><Button variant="outline" onClick={() => { const edge = edges.find((e) => e.id === inspectedEdge); if (edge && !nodes.find((n) => n.id === edge.target)?.data.readOnly) { setMappingOpen(false); focusNode(edge.target); } }}>配置目标节点</Button><Button variant="outline" disabled={Boolean(nodes.find((n) => n.id === edges.find((e) => e.id === inspectedEdge)?.target)?.data.readOnly)} onClick={() => { capture(); setEdges((es) => es.filter((e) => e.id !== inspectedEdge)); changed(); setMappingOpen(false); setNotice("连线已删除，可撤销；请检查输入绑定"); }}>删除连线</Button><Button onClick={() => setMappingOpen(false)}>返回画布</Button></footer></Modal>}
     {schemaImport && <Modal title="导入已有 JSON Schema" onClose={() => setSchemaImport(false)}><p>粘贴项目经理已有的 Schema，先预览再替换当前输出列。嵌套字段会展开为平级列，文本列表会改为逗号分隔的文本；业务提示词由你核对。</p><Textarea aria-label="已有 JSON Schema" rows={7} placeholder={'{"type":"object","properties":{...}}'} value={schemaText} onChange={(event) => { setSchemaText(event.target.value); setImportPreview(null); setSchemaError(""); }} />{schemaError && <p className="p2-error" role="alert">{schemaError}</p>}{importPreview && <div className="p2-import-preview"><strong>将生成 {importPreview.fields.length} 个平级输出列</strong>{importPreview.changes.map((change) => <p key={change}>{change}</p>)}<div className="p2-check-fields">{importPreview.fields.map((field) => <span key={field.key}>{field.key}</span>)}</div><small>导入会替换现有列；删除或改名的已有下游引用将提示失效。</small></div>}<footer><Button variant="outline" onClick={() => setSchemaImport(false)}>取消</Button><Button variant="outline" onClick={() => { try { setImportPreview(importOutputSchema(schemaText)); setSchemaError(""); } catch (error) { setSchemaError(error instanceof Error ? error.message : "Schema 无法解析"); } }}>预览输出列</Button><Button disabled={!importPreview} onClick={() => { if (importPreview) { config("AI输出结构", JSON.stringify(importPreview.fields)); setSchemaImport(false); setNotice("输出列已导入，请核对提示词并保存配置"); } }}>应用输出列</Button></footer></Modal>}
     {publishOpen && lean && (segments && window.parent !== window ? <LocalPublish draftId={entry.id} title={workspace.title} segments={segments} purpose={publishPurpose} onClose={() => setPublishOpen(false)} onPublished={(id) => { setPublishOpen(false); window.parent.postMessage({ type: "hawk:published", executorId: id }, window.location.origin); }} /> : <Modal title={segments ? "发布需拆分为执行器" : "发布工作流"} onClose={() => setPublishOpen(false)}><LocalPublish draftId={entry.id} title={workspace.title} segments={segments} purpose={publishPurpose} onLocateBoundary={() => { setPublishOpen(false); if (boundary) focusNode(boundary.id); }} onClose={() => setPublishOpen(false)} onPublished={(id) => { setPublishOpen(false); window.parent.postMessage({ type: "hawk:published", executorId: id }, window.location.origin); }} /></Modal>)}

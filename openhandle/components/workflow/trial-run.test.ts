@@ -50,6 +50,21 @@ describe("snapshot-bound local trial records", () => {
     expect(records.end.outputs).toEqual({ ...records.transfer.outputs, ...records.ai.outputs });
     expect(records.end.inputs).toEqual(records.end.outputs);
   });
+  it("uses the displayed field names when a configured operator runs", () => {
+    const nodes = graph();
+    const transfer = nodes[1];
+    transfer.inputs = transfer.inputs.map(field => ({ ...field, key: "video_id" }));
+    transfer.outputs = transfer.outputs.map(field => ({ ...field, key: "video_path" }));
+    transfer.inputSourceKeys = { video_id: "vid" };
+    transfer.outputSourceKeys = { video_path: "tos_path" };
+    transfer.mappings = { video_id: transfer.mappings.vid };
+    nodes[2].mappings.tos_path.sourceField = "video_path";
+    const { records } = simulateTrial(nodes, edges, sample);
+    expect(records.transfer.inputs).toEqual({ video_id: "video-a" });
+    expect(records.transfer.outputs).toEqual({ video_path: expect.stringContaining("video-a") });
+    expect(records.ai.inputs.tos_path).toBe(records.transfer.outputs?.video_path);
+    expect(records.end.status).toBe("succeeded");
+  });
   it("retains multiple rounds and replaces only the matching round with a detached snapshot", () => {
     const first = { id: "trial-1", ...simulateTrial(graph(), edges, sample) };
     const history = retainTrial([], first);
