@@ -1,3 +1,5 @@
+import type { WorkflowPublication } from '../../../../lib/prototype-account';
+
 /**
  * 工作流编排页 · mock 数据（Pipeline 名取自三国回目，输出字段为虚构）
  */
@@ -13,6 +15,7 @@ export interface PipelineDraft {
   version?: number;
   publishedId?: string;
   graphKey?: string;
+  publication?: WorkflowPublication;
 }
 
 /** A publication is identified by its full Flow ID, including its @ revision. */

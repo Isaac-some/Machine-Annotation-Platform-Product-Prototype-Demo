@@ -29,6 +29,8 @@ import { FloatingDock } from "@/components/ui/floating-dock";
 import { SourcePicker } from "./source-picker";
 import { configuredFields, declaredFieldRows, draftInputRows, fieldListConfigKey, fieldRowError, fieldsFromRows, nodeFieldRows } from "./field-rows";
 import { BasicLibrary } from './basic-library';
+import { blockedOnlineNodes, DEMO_FLOW, PREVIEW_OPERATOR, readCurrentOperatorMap, type PublicationGraph } from '../../../src/lib/operator-publication';
+import { capabilityIsOnline, localFlowDefinition, resolveWorkflowReference, useListedLocalCandidates, useOperatorMap } from './operator-availability';
 import { LocalPublish } from './local-publish';
 import { publicationSegments, trialSegment, isSplitOperator } from './local-publish-model';
 import { LocalVersions } from './local-versions';
@@ -117,7 +119,7 @@ function initialGraph(): Snapshot {
   const end = makeNode("control.result", "end", 585, 180, { label: "结束" });
   return { nodes: [start, transfer, ai, end], edges: [makeEdge("start", "transfer"), makeEdge("transfer", "ai"), makeEdge("ai", "end")] };
 }
-function getFlow(data: PhaseData) { return flowSource.find((f) => f.id === data.flowId && (!data.flowVersion || f.version === data.flowVersion)); }
+function getFlow(data: PhaseData) { return flowSource.find((f) => f.id === data.flowId && (!data.flowVersion || f.version === data.flowVersion)) ?? (data.flowId && data.flowVersion ? localFlowDefinition(data.flowId, data.flowVersion) : undefined); }
 function inputFields(data: PhaseData): OperatorField[] {
   const flow = getFlow(data);
   return configuredFields(data, "inputs", flow?.nodes[0]?.operatorId);
@@ -416,10 +418,18 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const [draft, setDraft] = useState<PhaseData | null>(initial.nodes.find(node => node.id === 'ai') ? clone(initial.nodes.find(node => node.id === 'ai')!.data) : null);
   const [draftChanged, setDraftChanged] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<{ id: string | null; edgeId?: string } | null>(null);
-  const [library, setLibrary] = useState(false);
-  const [libraryQuery, setLibraryQuery] = useState('');
+  const [library, setLibrary] = useState(() => new URLSearchParams(window.location.search).has('operatorSearch'));
+  const [libraryQuery, setLibraryQuery] = useState(() => new URLSearchParams(window.location.search).has('operatorSearch') ? PREVIEW_OPERATOR : '');
   const [libraryMode, setLibraryMode] = useState<SearchMode>("operator");
-  const activeCandidates = useMemo(() => lean ? candidates.filter(candidate => new Set(['purpose.understanding', 'demo.ai-platform.deepseek', 'demo.ai-platform.qwen_tmp1', 'purpose.generation', 'demo.tos.list', 'demo.csv.expand', 'demo.vod.upload.tos', 'demo.vod.video.get', 'demo.tos.sign', 'demo.image.resize', 'demo.expr.check', 'demo.exif.get', 'demo.tos.compress.360p', 'demo.vod.frame.extract', 'control.rowkey', 'control.result', 'flow.video-labeling-demo', 'flow.video-preview']).has(candidate.id)) : candidates, [lean]);
+  const profileCandidates = useMemo(() => lean ? candidates.filter(candidate => new Set([PREVIEW_OPERATOR, DEMO_FLOW, 'purpose.understanding', 'demo.ai-platform.deepseek', 'demo.ai-platform.qwen_tmp1', 'purpose.generation', 'demo.tos.list', 'demo.csv.expand', 'demo.vod.upload.tos', 'demo.vod.video.get', 'demo.tos.sign', 'demo.image.resize', 'demo.expr.check', 'demo.exif.get', 'demo.tos.compress.360p', 'demo.vod.frame.extract', 'control.rowkey', 'control.result', 'flow.video-labeling-demo', 'flow.video-preview']).has(candidate.id) || (candidate.operatorId && getOperator(candidate.operatorId)?.kind === "handler")) : candidates, [lean]);
+  const localCandidates = useListedLocalCandidates();
+  const operatorMap = useOperatorMap();
+  const activeCandidates = useMemo(() => [...profileCandidates, ...(lean ? localCandidates : [])].flatMap(candidate => {
+    if (!candidate.flow) return capabilityIsOnline(candidate, operatorMap) ? [candidate] : [];
+    const versions = (candidate.versions ?? [candidate.flow]).filter(flow => capabilityIsOnline({ ...candidate, flow }, operatorMap));
+    return versions.length ? [{ ...candidate, flow: versions[0], versions }] : [];
+  }), [lean, localCandidates, operatorMap, profileCandidates]);
+  const checkAvailability = (graph: PublicationGraph) => blockedOnlineNodes(graph, readCurrentOperatorMap(), resolveWorkflowReference);
   const activeFlows = useMemo(() => flowSource.filter((flow) => activeCandidates.some((candidate) => candidate.id === flow.id && canUseCapability(candidate))), [activeCandidates]);
   const [workspace, setWorkspace] = useState<{ id: string; title: string; origin?: DraftOrigin; returnId?: string }>({ id: lean ? entry.id : 'original', title: lean ? entry.title : '视频内容标注' });
   const [recentDraftId, setRecentDraftId] = useState<string | null>(null);
@@ -565,7 +575,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (run?.phase === "running") { setNotice("请等待当前试跑结束，再创建修改版"); return; }
     const currentCandidate = activeCandidates.find((item) => item.id === candidate.id);
     const resolved = currentCandidate && selectCapabilityVersion(currentCandidate, candidate.flow?.version);
-    if (!resolved?.flow) { setNotice("来源版本已不可用，请重新检索"); return; }
+    if (!resolved?.flow || !capabilityIsOnline(resolved)) { setNotice("来源版本已不可用，请重新检索"); return; }
     try {
       const id = `flow-draft-${++forkSequence.current}-${crypto.randomUUID()}`;
       const created = buildFlowDraft(resolved.flow, id);
@@ -586,7 +596,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
 
   useEffect(() => () => timers.current.forEach(window.clearTimeout), []);
   useEffect(() => { if (!notice) return; const id = window.setTimeout(() => setNotice(""), 4000); return () => window.clearTimeout(id); }, [notice]);
-  const issues = useMemo(() => getIssues(nodes, edges, lean), [nodes, edges, lean]);
+  const issues: Issue[] = [...blockedOnlineNodes({ nodes }, operatorMap, resolveWorkflowReference), ...getIssues(nodes, edges, lean)];
   const selected = nodes.find((n) => n.id === selectedId);
   const selectedEdges = edges.filter(edge => edge.selected && !nodes.find(node => node.id === edge.source)?.data.readOnly && !nodes.find(node => node.id === edge.target)?.data.readOnly);
   const canDeleteSelection = Boolean(selectedEdges.length || (selected && !selected.data.readOnly && selected.data.operatorId !== 'control.start'));
@@ -665,7 +675,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     const currentCandidate = activeCandidates.find((item) => item.id === candidate.id);
     const selectedCandidate = currentCandidate && selectCapabilityVersion(currentCandidate, candidate.flow?.version);
     const c = selectedCandidate;
-    if (!c || !canUseCapability(c)) { setNotice("该能力已不可用，请重新检索"); return; }
+    if (!c || !canUseCapability(c) || !capabilityIsOnline(c)) { setNotice("该能力已不可用，请重新检索"); return; }
     if (draftChanged) { setNotice("请先保存当前节点配置，再添加节点"); return; }
     capture();
     const currentEdge = !dropPosition ? edges.find((e) => e.id === addContext?.edge) : undefined;
@@ -762,6 +772,8 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   };
   const duplicate = () => {
     if (!selected || selected.data.readOnly || selected.data.operatorId === "control.start") return;
+    const unavailable = checkAvailability({ nodes: [selected] });
+    if (unavailable.length) { setNotice(unavailable[0].message); return; }
     capture(); const n = clone(selected); n.id = allocateNodeId(); n.position = { x: n.position.x + 35, y: n.position.y + 155 }; n.data.runState = "idle";
     n.type = "phase2"; n.style = undefined; n.data.expanded = false; n.selected = false;
     setNodes([...nodes, n]); choose(n.id, [...nodes, n]); changed();
@@ -806,6 +818,8 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (!trialSample) { setNotice("请先选择一条试跑资源"); return; }
     if (trialIssues.length) { setDock("setup"); setExpandedDock(true); setNotice("请先处理底部校验提示，再试跑"); return; }
     const executionGraph = trialGraph ?? { nodes, edges };
+    const unavailable = checkAvailability(executionGraph);
+    if (unavailable.length) { setDock("validation"); setExpandedDock(true); setNotice(unavailable[0].message); return; }
     const executionSample = trialPrepared?.executionSample ?? trialSample;
     const entryNode = executionGraph.nodes.find(node => node.data.operatorId === 'control.start');
     const missing = entryNode ? outputFields(entryNode.data as PhaseData).filter(field => field.required && executionSample.values[field.key] === undefined) : [];
@@ -1016,8 +1030,8 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   };
   const openLocalPublish = (purpose?: 'trial') => {
     if (draftChanged) { setNotice('请先保存节点配置'); return; }
-    const publishIssues = getIssues(prepareGraphInputs(nodes, edges).nodes, edges, lean);
-    if (publishIssues.length) { setDock('validation'); setExpandedDock(true); setNotice('请先校验并处理配置提示'); return; }
+    const publishIssues = [...checkAvailability({ nodes }), ...getIssues(prepareGraphInputs(nodes, edges).nodes, edges, lean)];
+    if (publishIssues.length) { setDock('validation'); setExpandedDock(true); setNotice(publishIssues[0].message); return; }
     if (saveLocalDraft()) { setPublishPurpose(purpose); setPublishOpen(true); }
   };
   const trialNodeIds = trialGraph ? new Set(trialGraph.nodes.map(node => node.id)) : undefined;

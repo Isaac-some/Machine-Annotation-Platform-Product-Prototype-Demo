@@ -2,28 +2,48 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from "next/navigation";
-import { useRouter } from "@/lib/demo-navigation";
-import { readWorkspace, writeWorkspace, useWorkspace } from '@/components/sites/hawk/data/local-workspace';
+import { publicAsset, useRouter } from "@/lib/demo-navigation";
+import { readWorkspace, writeWorkspace, useWorkspace, WORKSPACE_KEY } from '@/components/sites/hawk/data/local-workspace';
 import { ExecutorComposer, type SplitComposer, type SplitPublication } from '@/components/sites/hawk/pipeline/executor-composer';
 import { draftProjectId } from '@/components/sites/hawk/data/workspace-projects';
 import { syncTrialInstances } from '@/components/sites/hawk/data/trial-instances';
+
+import { DEMO_DRAFT } from '@/lib/operator-publication';
+import { EXISTING_BATCH_PATH, OPERATOR_DEMO_ENTRIES, OPERATOR_DEMO_PROJECT, OPERATOR_SEARCH_DRAFT, prepareOperatorDemo } from '@/components/sites/hawk/data/operator-policy-demos';
+import { canViewProject } from '@/components/sites/hawk/data/message-center';
+import { useDemoAccount } from '@/components/sites/hawk/message-center';
 
 function EditorInner() {
   const router = useRouter();
   const params = useSearchParams();
   const draft = params.get('draft') ?? 'p-101';
+  const pipelinePath = params.get('from') === 'operator-copy' ? '/hawk/pipeline/?operatorDemo=copy' : '/hawk/pipeline/';
   const iframe = useRef<HTMLIFrameElement>(null);
   const [split, setSplit] = useState<Omit<SplitComposer, 'onPublish'> | null>(null);
   const workspace = useWorkspace();
+  const account = useDemoAccount();
+  const requested = params.get('operatorDemo');
+  const demo = (draft === DEMO_DRAFT && requested === 'offline') ||
+    (draft === OPERATOR_SEARCH_DRAFT && requested === 'search') ? requested : undefined;
+  const allowed = canViewProject(account, workspace.projects.find(project => project.id === OPERATOR_DEMO_PROJECT));
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [prepared, setPrepared] = useState<string>();
+  const [prepError, setPrepError] = useState('');
+  useEffect(() => {
+    if (!demo || !allowed) return;
+    let active = true;
+    void prepareOperatorDemo(demo).then(() => { if (active) setPrepared(demo); })
+      .catch(error => { if (active) setPrepError(error.message); });
+    return () => { active = false; };
+  }, [allowed, demo]);
   const flow = workspace.groups.flatMap(group => group.drafts).find(item => item.id === draft);
   const projectId = draftProjectId(workspace, draft);
   const project = workspace.projects.find(project => project.id === projectId);
   const query = new URLSearchParams({ prototype: 'phase2', profile: 'trial', draft, title: flow?.name ?? '新建工作流', project: project?.name ?? '', projectId: projectId === undefined ? '' : String(projectId) });
+  if (demo === 'search') query.set('operatorSearch', '1');
   if (params.get('trial')) query.set('trial', params.get('trial')!);
   const source = (process.env.NEXT_PUBLIC_BASE_PATH || '') + '/sites/hawk/openhandle/index.html?' + query;
   useEffect(() => {
-    const workspace = readWorkspace();
-    writeWorkspace(workspace);
     const receive = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== iframe.current?.contentWindow) return;
       if (event.data?.type === 'hawk:request-split-publish' && typeof event.data.requestId === 'string' && typeof event.data.title === 'string' && Array.isArray(event.data.parts) && event.data.parts.length > 0 && event.data.parts.length <= 100 && event.data.parts.every((part: { name?: unknown; description?: unknown; labels?: unknown }) => typeof part?.name === 'string' && typeof part.description === 'string' && Array.isArray(part.labels) && part.labels.every(label => typeof label === 'string'))) {
@@ -42,10 +62,10 @@ function EditorInner() {
       }
       if (event.data?.type === 'hawk:split-publish-error') setSplit(current => current && current.requestId === event.data.requestId ? { ...current, error: String(event.data.message) } : current);
       if (event.data?.type === 'hawk:back') {
-        router.push('/hawk/pipeline');
+        router.push(pipelinePath);
       }
       if (event.data?.type === 'hawk:published') {
-        router.push(typeof event.data.executorId === 'string' ? '/hawk/pipeline/executor?id=' + encodeURIComponent(event.data.executorId) : '/hawk/pipeline');
+        router.push(typeof event.data.executorId === 'string' ? '/hawk/pipeline/executor?id=' + encodeURIComponent(event.data.executorId) : pipelinePath);
       }
     };
     window.addEventListener('message', receive);
@@ -54,13 +74,32 @@ function EditorInner() {
       const current = readWorkspace();
       if (current.trialRuns?.some(run => run.draftId === draft && run.phase === 'running')) writeWorkspace({ ...current, trialRuns: current.trialRuns.map(run => run.draftId === draft && run.phase === 'running' ? { ...run, phase: 'failed' } : run) });
     };
-  }, [draft, router]);
+  }, [draft, pipelinePath, router]);
+  useEffect(() => {
+    let active = true;
+    const initialized = localStorage.getItem(WORKSPACE_KEY) === null ? writeWorkspace(readWorkspace()) : Promise.resolve(true);
+    void initialized.then(saved => {
+      if (!active) return;
+      if (saved) setWorkspaceReady(true);
+      else setPrepError('工作流存储初始化失败，请刷新重试');
+    });
+    return () => { active = false; };
+  }, []);
   const reply = (publication?: SplitPublication) => {
     if (!split) return;
     iframe.current?.contentWindow?.postMessage({ type: publication ? 'hawk:confirm-split-publish' : 'hawk:cancel-split-publish', requestId: split.requestId, publication }, window.location.origin);
     if (!publication) setSplit(null);
   };
-  return <div style={{ position: 'fixed', inset: 0, background: '#fff', zIndex: 100 }}>{source && <iframe ref={iframe} src={source} title="工作流手动编排" style={{ border: 'none', width: '100%', height: '100%' }} />}<ExecutorComposer open={Boolean(split)} flows={[]} onCreated={() => {}} onCancel={() => reply()} split={split ? { ...split, onPublish: publication => reply(publication) } : undefined} /></div>;
+  if (demo && (!allowed || prepared !== demo)) return <p style={{ padding: 24 }}>{!allowed ? '该演示项目不可用' : prepError || '正在准备演示数据…'}</p>;
+  if (!workspaceReady) return <p style={{ padding: 24 }}>{prepError || '正在载入工作流…'}</p>;
+  if (flow?.status === 'published') return <div style={{ padding: 24 }}>
+    <h2>{flow.name} · 已发布</h2>
+    <p>发布版本 {flow.version ?? 1}。新需求请从工作流列表复制为新工作流。</p>
+    <a href={publicAsset('/hawk/pipeline/')}>返回工作流列表</a>
+  </div>;
+  return <div style={{ position: 'fixed', inset: 0, background: '#fff', zIndex: 100 }}>{source && <iframe ref={iframe} src={source} title="工作流手动编排" style={{ border: 'none', width: '100%', height: '100%' }} />}{demo && <nav aria-label="上线策略演示导航" style={{ position: 'fixed', right: 26, bottom: 5, zIndex: 101, display: 'flex', gap: 14, padding: '6px 12px', background: '#eff6ff', borderRadius: 6 }}>
+    <a href={publicAsset(OPERATOR_DEMO_ENTRIES[0].path)}>算子地图</a><a href={publicAsset(EXISTING_BATCH_PATH)}>用原工作流新建批次</a>
+  </nav>}<ExecutorComposer open={Boolean(split)} flows={[]} onCreated={() => {}} onCancel={() => reply()} split={split ? { ...split, onPublish: publication => reply(publication) } : undefined} /></div>;
 }
 
 export default function EditorPage() { return <Suspense><EditorInner /></Suspense>; }

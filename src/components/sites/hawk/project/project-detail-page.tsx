@@ -20,6 +20,7 @@ import { useDemoAccount } from '../message-center';
 import { batchArtifacts, isDownloadable } from '../data/batch-artifacts';
 import { DOWNLOAD_BATCH_IDS } from '../data/batch-experience-demos';
 import { withBatchDownloadExamples } from '../data/batch-download-examples';
+import { prepareOperatorDemo, OPERATOR_DEMO_PROJECT } from '../data/operator-policy-demos';
 import { BatchArtifactMenu, BatchDownloadDrawer } from './batch-downloads';
 
 export function ProjectDetailPage() {
@@ -30,7 +31,9 @@ export function ProjectDetailPage() {
     example === 'downloads' && ['single-download', 'batch-download'].includes(query.get('panel') ?? '') ||
     example === 'workflow-inputs' && query.get('panel') === 'create'
   ) ? query.get('panel') : null;
-  return <ProjectDetailContent key={`${projectId}:${panel}`} projectId={projectId} panel={panel} />;
+  const activePanel = projectId === OPERATOR_DEMO_PROJECT && query.get('operatorDemo') === 'existing-batch'
+    ? 'existing-batch' : panel;
+  return <ProjectDetailContent key={`${projectId}:${activePanel}`} projectId={projectId} panel={activePanel} />;
 }
 
 function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: string | null }) {
@@ -58,6 +61,14 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
   const [resourceOpen, setResourceOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [costOpen, setCostOpen] = useState(false); const [costBatch, setCostBatch] = useState<BatchRow>();
   const [operation, setOperation] = useState<{ ids: number[]; op: string } | null>(null); const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(10);
   const [msg, holder] = message.useMessage();
+  useEffect(() => {
+    if (panel !== 'existing-batch' || !permitted) return;
+    let active = true;
+    void prepareOperatorDemo('existing-batch').then(() => {
+      if (active) setBatchOpen(true);
+    }).catch(error => { if (active) msg.error(error.message); });
+    return () => { active = false; };
+  }, [panel, permitted, msg]);
   useEffect(() => {
     try {
       const current = readWorkspace();
@@ -107,7 +118,7 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
     {downloadOpen && downloadRows.length > 0 && <BatchDownloadDrawer rows={downloadRows} onClose={() => setDownloadOpen(false)} />}
     <ProjectEditDialog project={project} open={editOpen} onClose={() => setEditOpen(false)} />
     <ExecutorComposer open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
-    <BatchCreateDialog key={cloneSource?.id ?? "create"} demo={panel === 'create'} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
+    <BatchCreateDialog key={cloneSource?.id ?? "create"} demo={panel === 'create'} existingFlowDemo={panel === 'existing-batch'} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
     <CostDialog project={project} batch={costBatch} open={costOpen} onClose={() => setCostOpen(false)} />
     <ResourceDialogs projectId={projectId} open={resourceOpen} historyOpen={historyOpen} onClose={() => setResourceOpen(false)} onHistoryClose={() => setHistoryOpen(false)} />
     <BatchOperationDialog operation={operation} onClose={() => setOperation(null)} onSaved={() => { setSelectedRowKeys([]); setOperation(null); }} />

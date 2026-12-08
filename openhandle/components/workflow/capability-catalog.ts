@@ -1,3 +1,4 @@
+import { DEMO_FLOW, PREVIEW_OPERATOR } from '../../../src/lib/operator-publication';
 import { operators, publishedFlows, getOperator, type FlowDefinition } from "@/app/lib/workflow";
 import type { Capability } from "./capability-search";
 
@@ -23,7 +24,11 @@ const labelingFlow: FlowDefinition = {
   ],
   edges: [{ source: "transfer", target: "label", sourceField: "tos_path", targetField: "tos_path" }],
 };
-export const flowSource = [...publishedFlows, customFlow, customFlowV1, labelingFlow];
+const normalizationFlow: FlowDefinition = {
+  id: DEMO_FLOW, name: '文本规范化 Flow', description: '演示文本字段规范化。', domains: ['table'], version: 'V1',
+  nodes: [{ key: 'normalize', operatorId: PREVIEW_OPERATOR, position: { x: 240, y: 180 } }], edges: [],
+};
+export const flowSource = [...publishedFlows, customFlow, customFlowV1, labelingFlow, normalizationFlow];
 function getOperatorDescription(id: string) { return getOperator(id)?.description ?? "配置输入、提示词和输出列。"; }
 export const candidates: Capability[] = [
   ...understandingIds.map((operatorId) => {
@@ -34,5 +39,5 @@ export const candidates: Capability[] = [
   ...operators.filter((operator) => !groupedIds.has(operator.id) && !["control.wait", "control.start", "control.split", "control.aggregate"].includes(operator.id)).map((operator) => ({ id: operator.id, name: operator.name, description: operator.description, domains: operator.domains, kind: "node" as const, source: "engineering" as const, operatorId: operator.id })),
   { id: "phase2.ratio", name: "比例分流", description: "按配置比例分配到多条互斥分支。", domains: ["control"], kind: "node", source: "engineering" },
   { id: "phase2.merge", name: "合流", description: "将字段结构一致的多路记录合并到下游。", domains: ["control"], kind: "node", source: "engineering" },
-  ...[...publishedFlows, customFlow, labelingFlow].map((flow) => ({ id: flow.id, name: flow.name, description: flow.description, domains: flow.domains, kind: "flow" as const, source: (flow.id.startsWith("custom_") ? "custom" : "engineering") as Capability["source"], flow, versions: flow.id === customFlow.id ? [customFlow, customFlowV1] : [flow] })),
+  ...[...publishedFlows, customFlow, labelingFlow, normalizationFlow].map((flow) => ({ id: flow.id, name: flow.name, description: flow.description, domains: flow.domains, kind: "flow" as const, source: (flow.id.startsWith("custom_") ? "custom" : "engineering") as Capability["source"], flow, versions: flow.id === customFlow.id ? [customFlow, customFlowV1] : [flow] })),
 ];

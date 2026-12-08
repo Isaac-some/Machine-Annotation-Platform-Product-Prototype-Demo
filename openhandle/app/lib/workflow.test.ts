@@ -107,7 +107,8 @@ describe("workflow validation", () => {
     const categories = new Set(["enrich", "filter", "transform", "io"]);
     const handlers = operators.filter((operator) => operator.kind === "handler");
 
-    expect(handlers).toHaveLength(54);
+    expect(handlers).toHaveLength(55);
+    expect(getOperatorCategory(getOperator("demo.field.normalize")!)).toBe("transform");
     expect(handlers.every((operator) => categories.has(String(getOperatorCategory(operator))))).toBe(true);
     expect(getOperatorCategory(getOperator("demo.ai-platform.deepseek")!)).toBe("enrich");
     expect(getOperatorCategory(getOperator("demo.eval.filter")!)).toBe("filter");

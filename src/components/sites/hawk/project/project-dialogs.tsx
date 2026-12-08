@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { Alert, Button, Card, Col, Descriptions, Divider, Form, Input, message, Modal, Popover, Radio, Row, Select, Space, Steps, Switch, Table, Tag, Typography, Upload } from "antd";
 import { CrownOutlined, InboxOutlined, ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import { DEMO_WORKFLOW } from "@/lib/operator-publication";
 import { publishedFlowId } from "../data/mock-pipelines";
 import { declaredWorkflowInputs } from "../data/workflow-input-fields";
 import { DEMO_DEFAULT_WORKFLOW, DEMO_WORKFLOW_GRAPHS } from '../data/batch-experience-demos';
@@ -39,15 +40,23 @@ function CsvInput({ value, onChange }: { value?: string; onChange?: (value: stri
   return <>{holder}<Input value={value} onChange={event => onChange?.(event.target.value)} placeholder="要以.csv结尾，本地上传后自动填充" /><Upload.Dragger accept=".csv,text/csv" maxCount={1} style={{ marginTop: 16 }} beforeUpload={file => { if (!file.name.toLowerCase().endsWith(".csv") || file.size > 1024 ** 3) { msg.error("请选择不超过 1 GB 的 CSV 文件"); return Upload.LIST_IGNORE; } onChange?.("local://" + file.name); return false; }} onRemove={() => onChange?.("")}><p className="ant-upload-drag-icon"><InboxOutlined /></p><p className="ant-upload-text">点击或拖拽上传</p><p className="ant-upload-hint">仅限 CSV 文件，最高 1 GB</p></Upload.Dragger></>;
 }
 
-export function BatchCreateDialog({ open, projectId, source, onClose, onCreated, demo = false }: { demo?: boolean; open: boolean; projectId: number; source?: BatchRow; onClose: () => void; onCreated: (batch: BatchRow) => void }) {
+export function BatchCreateDialog({ open, projectId, source, onClose, onCreated, demo = false, existingFlowDemo = false }: { demo?: boolean; existingFlowDemo?: boolean; open: boolean; projectId: number; source?: BatchRow; onClose: () => void; onCreated: (batch: BatchRow) => void }) {
   const [form] = Form.useForm(); const [msg, holder] = message.useMessage(); const [dictionary, setDictionary] = useState(false);
-  const chosenWorkflow: string | undefined = Form.useWatch("workflow", form) ?? (demo && !source ? DEMO_DEFAULT_WORKFLOW : undefined);
-  const mode = Form.useWatch("uploadMode", form) ?? "上传 CSV"; const inheritInput = Form.useWatch("inheritInput", form);
+  const demoDefaults = existingFlowDemo && !source;
+  const mode = Form.useWatch("uploadMode", form) ?? (demoDefaults ? "导入圈选 ID" : "上传 CSV"); const inheritInput = Form.useWatch("inheritInput", form);
   const batches = readWorkspace().batches.filter(row => row.projectId === projectId);
   const published = readWorkspace().groups.flatMap(group => group.drafts.filter(flow => flow.status === "published" && !flow.internalGroup));
+  const demoFlow = demoDefaults ? published.find(flow => flow.id === DEMO_WORKFLOW) : undefined;
+  const defaultWorkflow = source?.workflowVersionId ?? source?.workflow ?? (demoFlow ? publishedFlowId(demoFlow) : undefined) ?? (demo ? DEMO_DEFAULT_WORKFLOW : undefined);
+  const chosenWorkflow: string | undefined = Form.useWatch("workflow", form) ?? defaultWorkflow;
   const general = published.filter(flow => flow.catalogueOnline !== false).map(flow => flow.name);
   const temporary = published.filter(flow => flow.catalogueOnline === false).map(flow => flow.name).filter(name => !general.includes(name));
   const workflows = Array.from(new Set([...(demo ? Object.keys(DEMO_WORKFLOW_GRAPHS) : []), ...WORKFLOW_OPTIONS, ...general, ...temporary]));
+  const localOptions = published.filter(flow => flow.graphKey).map(flow => ({ value: publishedFlowId(flow), label: flow.name }));
+  const workflowOptions = [
+    ...workflows.filter(name => !localOptions.some(option => option.value === name || option.label === name)).map(name => ({ value: name, label: name })),
+    ...localOptions,
+  ];
   const selectedFlow = published.find(flow => publishedFlowId(flow) === chosenWorkflow) ??
     published.find(flow => flow.name === chosenWorkflow);
   const inputFields = (() => {
@@ -60,13 +69,19 @@ export function BatchCreateDialog({ open, projectId, source, onClose, onCreated,
       return declaredWorkflowInputs(JSON.parse(localStorage.getItem(key) ?? 'null'));
     } catch { return undefined; }
   })();
-  return <><Modal title={source ? "克隆批次" : "创建批次"} className="hawk-batch-dialog" open={open} width={720} onCancel={onClose} okText={source ? "克隆批次" : "创建批次"} cancelText="取 消" destroyOnHidden onOk={async () => {
+  return <><Modal title={source ? "克隆批次" : "创建批次"} className="hawk-batch-dialog" open={open} width={720} onCancel={onClose} okText={source ? "克隆批次" : "创建批次"} cancelText="取 消" destroyOnHidden afterOpenChange={visible => {
+    if (visible && demoDefaults && demoFlow) form.setFieldsValue({
+      name: "文本规范化 · 下线后新批次", workflow: publishedFlowId(demoFlow),
+      material: "其他", uploadMode: "导入圈选 ID", cid: "demo-1208-text",
+    });
+  }} onOk={async () => {
     let values; try { values = await form.validateFields(); } catch { return; }
     const resource = source && values.inheritInput ? source.inputResource : values.uploadMode === "继承批次结果" ? "BATCH://" + values.inheritBatch : values.uploadMode === "导入圈选 ID" ? "CID://" + String(values.cid).replace(/^CID:\/\//i, "") : values.uploadMode === "填写主键生成 CSV" ? "local://rowkeys-" + Date.now() + ".csv" : values.resource;
     const workspace = readWorkspace(); const timestamp = now();
-    const batch: BatchRow = { id: Math.max(5899, ...workspace.batches.map(row => row.id)) + 1, projectId, name: values.name.trim(), workflow: source?.workflow ?? values.workflow, material: values.material, notice: "飞书加急", inputResource: resource, status: "初始化", total: -1, success: -1, failed: -1, filtered: -1, progress: -1, cost: "-", createdAt: timestamp, updatedAt: timestamp, nodes: (source?.nodes ?? []).map(node => ({ ...node, status: "待处理", cost: "¥ -" })) };
-    try { if (values.uploadMode === "填写主键生成 CSV" && !values.inheritInput) { const inputs = JSON.parse(localStorage.getItem("annotation-demo.local-batch-inputs.v1") ?? "{}"); localStorage.setItem("annotation-demo.local-batch-inputs.v1", JSON.stringify({ ...inputs, [batch.id]: { rowkeys: values.rowkeys, createdAt: timestamp } })); } writeWorkspace({ ...workspace, batches: [batch, ...workspace.batches] }); onCreated(batch); onClose(); msg.success((source ? "克隆" : "创建") + "批次已保存到本机，尚未执行"); } catch { msg.error("本机存储失败，表单已保留，请重试"); }
-  }}>{holder}<Form form={form} name="hawk-batch-editor" layout="vertical" preserve={false} clearOnDestroy initialValues={{ name: source ? source.name + "_副本" : "", workflow: source?.workflow ?? (demo ? DEMO_DEFAULT_WORKFLOW : undefined), material: source?.material, uploadMode: "上传 CSV", inheritInput: false }}>{source && <Form.Item label="来源批次" required><Select disabled value={source.name} options={[{ value: source.name }]} /></Form.Item>}<Form.Item name="name" label={source ? "新批次名称" : "批次名称"} rules={[{ required: true, whitespace: true, message: "请输入批次名称" }]}><Input placeholder="请输入" allowClear /></Form.Item>{!source && <Form.Item name="workflow" className="hawk-batch-workflow" label={<span className="hawk-batch-workflow-label"><span>工作流</span><Button type="link" style={{ height: 22, padding: 0 }} onClick={() => setDictionary(true)}>工作流字典 ›</Button></span>} rules={[{ required: true, message: "请选择工作流" }]}><Select showSearch placeholder="请选择工作流" options={workflows.map(value => ({ value }))} /></Form.Item>}{!source && chosenWorkflow && <div className="hawk-batch-input-fields" aria-live="polite">
+    const workflow = workspace.groups.flatMap(group => group.drafts).find(flow => flow.status === 'published' && publishedFlowId(flow) === values.workflow);
+    const batch: BatchRow = { id: Math.max(5899, ...workspace.batches.map(row => row.id)) + 1, projectId, name: values.name.trim(), workflow: source?.workflow ?? workflow?.name ?? values.workflow, workflowVersionId: source?.workflowVersionId ?? (workflow && publishedFlowId(workflow)), material: values.material, notice: "飞书加急", inputResource: resource, status: "初始化", total: -1, success: -1, failed: -1, filtered: -1, progress: -1, cost: "-", createdAt: timestamp, updatedAt: timestamp, nodes: (source?.nodes ?? []).map(node => ({ ...node, status: "待处理", cost: "¥ -" })) };
+    try { if (values.uploadMode === "填写主键生成 CSV" && !values.inheritInput) { const inputs = JSON.parse(localStorage.getItem("annotation-demo.local-batch-inputs.v1") ?? "{}"); localStorage.setItem("annotation-demo.local-batch-inputs.v1", JSON.stringify({ ...inputs, [batch.id]: { rowkeys: values.rowkeys, createdAt: timestamp } })); } if (!await writeWorkspace({ ...workspace, batches: [batch, ...workspace.batches] })) throw new Error("写入失败"); onCreated(batch); onClose(); msg.success((source ? "克隆" : "创建") + "批次已保存到本机，尚未执行"); } catch { msg.error("本机存储失败，表单已保留，请重试"); }
+  }}>{holder}<Form form={form} name="hawk-batch-editor" layout="vertical" preserve={false} clearOnDestroy initialValues={{ name: source ? source.name + "_副本" : demoDefaults ? "文本规范化 · 下线后新批次" : "", workflow: defaultWorkflow, material: source?.material ?? (demoDefaults ? "其他" : undefined), uploadMode: demoDefaults ? "导入圈选 ID" : "上传 CSV", cid: demoDefaults ? "demo-1208-text" : undefined, inheritInput: false }}>{source && <Form.Item label="来源批次" required><Select disabled value={source.name} options={[{ value: source.name }]} /></Form.Item>}<Form.Item name="name" label={source ? "新批次名称" : "批次名称"} rules={[{ required: true, whitespace: true, message: "请输入批次名称" }]}><Input placeholder="请输入" allowClear /></Form.Item>{!source && <Form.Item name="workflow" className="hawk-batch-workflow" label={<span className="hawk-batch-workflow-label"><span>工作流</span><Button type="link" style={{ height: 22, padding: 0 }} onClick={() => setDictionary(true)}>工作流字典 ›</Button></span>} rules={[{ required: true, message: "请选择工作流" }]}><Select showSearch optionFilterProp="label" placeholder="请选择工作流" options={workflowOptions} /></Form.Item>}{!source && chosenWorkflow && <div className="hawk-batch-input-fields" aria-live="polite">
     <strong>工作流输入字段</strong>
     {inputFields?.length ? <Space wrap size={4}>{inputFields.map(field => <Tag key={field}>{field}</Tag>)}</Space> :
       <span>{inputFields ? '此工作流未声明输入字段' : '暂无可读取的输入字段声明'}</span>}

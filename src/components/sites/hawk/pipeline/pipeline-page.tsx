@@ -5,9 +5,10 @@
  * 按项目分组的草稿卡片（Ant Collapse）· 新建 Pipeline 弹窗 · 搜索/项目筛选 · 打开草稿 → /hawk/pipeline/editor
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/lib/demo-navigation";
 import {
-  Button,
+  Alert, Button,
   Collapse,
   Empty,
   Form,
@@ -22,19 +23,25 @@ import {
 import { DeleteOutlined, EditOutlined, PlusOutlined, RightOutlined, SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { type PipelineDraft } from "../data/mock-pipelines";
 import { ExecutorComposer, type ExecutorDraft } from "./executor-composer";
-import { saveExecutor, writeWorkspace, useWorkspace } from '../data/local-workspace';
+import { saveExecutor, writeWorkspace, useWorkspace, readWorkspace } from '../data/local-workspace';
 import { groupProjectId } from '../data/workspace-projects';
 import { canViewProject } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
 
-function DraftCard({ draft, onDeleted, onEditDesc, onListed }: {
+import { publishedGraphKey, workflowListingIssue } from '../data/workflow-publications';
+import { prepareOperatorDemo, OPERATOR_DEMO_PROJECT, OPERATOR_COPY_SOURCE } from '../data/operator-policy-demos';
+import { beijingTime } from '../data/delivery';
+
+function DraftCard({ draft, onDeleted, onEditDesc, onListed, onCopy }: {
   draft: PipelineDraft;
   onDeleted: (id: string) => void;
   onEditDesc: (id: string, description: string) => void;
-  onListed: (id: string, catalogue: { name: string; description: string; type: string; domain: string }) => void;
+  onListed: (id: string, catalogue: { name: string; description: string; type: string; domain: string }) => Promise<boolean>;
+  onCopy: (id: string) => Promise<void>;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [description, setDescription] = useState("");
   const [listingOpen, setListingOpen] = useState(false);
   const [listingForm] = Form.useForm();
@@ -47,7 +54,7 @@ function DraftCard({ draft, onDeleted, onEditDesc, onListed }: {
     if (!cancel && description !== (draft.description ?? "")) onEditDesc(draft.id, description);
   };
   return (
-    <div className={"hawk-pipeline-card" + (editing ? " is-editing" : "")}>
+    <div className={"hawk-pipeline-card" + (editing ? " is-editing" : "")} data-workflow-id={draft.id}>
       {modalContext}
       <div className="hawk-pipeline-card-header">
         <div className="hawk-pipeline-card-title">
@@ -56,7 +63,10 @@ function DraftCard({ draft, onDeleted, onEditDesc, onListed }: {
         </div>
         <Space size={8} className="hawk-pipeline-card-actions">
           {draft.status === "published" && !draft.internalGroup && draft.catalogueOnline === false && <Button size="small" onClick={() => { listingForm.setFieldsValue({ name: draft.name, description: draft.description ?? "" }); setListingOpen(true); }}>正式上架</Button>}
-          <Button type="primary" size="small" onClick={() => router.push("/hawk/pipeline/editor?draft=" + encodeURIComponent(draft.id))}>打开草稿</Button>
+          {draft.status === "published" ? <Button type="primary" size="small" loading={copying} onClick={async () => {
+            setCopying(true); try { await onCopy(draft.id); } finally { setCopying(false); }
+          }}>复制为新工作流</Button> :
+            <Button type="primary" size="small" onClick={() => router.push("/hawk/pipeline/editor?draft=" + encodeURIComponent(draft.id))}>打开草稿</Button>}
           <Button danger size="small" aria-label={"删除 " + draft.name} icon={<DeleteOutlined />} onClick={() => modal.confirm({
             title: "删除「" + draft.name + "」？",
             content: "删除后，该编排将从本机列表中移除。已保存的执行器版本不受影响。",
@@ -77,12 +87,15 @@ function DraftCard({ draft, onDeleted, onEditDesc, onListed }: {
             }} /></span>
         )}
       </div>
+      {draft.status === 'published' && <Typography.Text type="secondary" className="hawk-pipeline-card-publication">
+        发布人 {draft.publication?.publisher ?? '未记录'} · 发布时间 {draft.publication?.at ? beijingTime(Date.parse(draft.publication.at)) : '未记录'}
+      </Typography.Text>}
       <div className="hawk-pipeline-card-meta"><div className="hawk-pipeline-output">
         <span className="hawk-pipeline-output-label">输出</span>
         <span className="hawk-pipeline-output-values" title={draft.outputs.join(" · ")}>{draft.outputs.join(" · ") || "-"}</span>
       </div></div>
       <Modal title="正式上架通用能力" open={listingOpen} okText="确认上架" cancelText="取消" onCancel={() => setListingOpen(false)} onOk={() => listingForm.submit()}>
-        <Form form={listingForm} layout="vertical" onFinish={values => { onListed(draft.id, values); setListingOpen(false); }}>
+        <Form form={listingForm} layout="vertical" onFinish={async values => { if (await onListed(draft.id, values)) setListingOpen(false); }}>
           <Form.Item name="name" label="能力名称" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
           <Form.Item name="description" label="简介" rules={[{ required: true, whitespace: true }]}><Input.TextArea rows={3} /></Form.Item>
           <Form.Item name="type" label="类型" rules={[{ required: true, whitespace: true }]}><Input placeholder="例如：工作流" /></Form.Item>
@@ -98,12 +111,17 @@ export function PipelinePage() {
   const workspace = useWorkspace();
   const account = useDemoAccount();
   const projects = useMemo(() => workspace.projects.filter(project => canViewProject(account, project)), [account, workspace.projects]);
+  const copyDemo = useSearchParams().get('operatorDemo') === 'copy' && projects.some(project => project.id === OPERATOR_DEMO_PROJECT);
+  const [demoError, setDemoError] = useState('');
+  useEffect(() => {
+    if (copyDemo) void prepareOperatorDemo('copy').catch(error => setDemoError(error.message));
+  }, [copyDemo]);
   const baseGroups = workspace.groups;
   const visibleGroups = useMemo(() => baseGroups.filter(group => {
     const projectId = groupProjectId(workspace, group);
     return projectId === undefined || projects.some(project => project.id === projectId);
   }), [baseGroups, projects, workspace]);
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useState(copyDemo ? "图片尺寸统一" : "");
   const [projectFilter, setProjectFilter] = useState<string | undefined>(undefined);
   const [modalOpen, setModalOpen] = useState(false);
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>([]);
@@ -160,14 +178,42 @@ export function PipelinePage() {
     msg.success("描述已更新");
   };
 
-  const listFlow = (id: string, catalogue: { name: string; description: string; type: string; domain: string }) => {
-    writeWorkspace({ ...workspace, groups: baseGroups.map(group => ({ ...group, drafts: group.drafts.map(draft => draft.id === id ? { ...draft, catalogueOnline: true, catalogue } : draft) })) });
-    msg.success("已正式上架到通用能力目录");
+  const listFlow = async (id: string, catalogue: { name: string; description: string; type: string; domain: string }) => {
+    const current = readWorkspace();
+    const flow = current.groups.flatMap(group => group.drafts).find(item => item.id === id);
+    if (!flow || flow.status !== 'published' || flow.internalGroup) return false;
+    const issue = workflowListingIssue(flow);
+    if (issue) { msg.error(issue); return false; }
+    const saved = await writeWorkspace({ ...current, groups: current.groups.map(group => ({ ...group, drafts: group.drafts.map(draft => draft.id === id ? { ...draft, catalogueOnline: true, catalogue } : draft) })) });
+    if (saved) msg.success("已正式上架到通用能力目录");
+    else msg.error("上架未保存，请重试");
+    return saved;
+  };
+  const copyFlow = async (id: string) => {
+    const current = readWorkspace();
+    const group = current.groups.find(item => item.drafts.some(flow => flow.id === id && flow.status === 'published'));
+    const source = group?.drafts.find(flow => flow.id === id);
+    if (!group || !source || !visibleGroups.some(item => item.drafts.some(flow => flow.id === id))) return;
+    const nextId = `workflow-${crypto.randomUUID()}`;
+    const key = `annotation-demo.graph.${nextId}`;
+    try {
+      const raw = localStorage.getItem(publishedGraphKey(source));
+      if (!raw || !Array.isArray(JSON.parse(raw)?.nodes)) throw new Error('此历史工作流暂无可复制的发布快照');
+      const draft: PipelineDraft = { id: nextId, name: `${source.name} · 新编排`, description: source.description, status: 'draft', outputs: [] };
+      localStorage.setItem(key, raw);
+      const saved = await writeWorkspace({ ...current, groups: current.groups.map(item => item === group ? { ...item, drafts: [draft, ...item.drafts] } : item) });
+      if (!saved) throw new Error('新工作流保存失败，请重试');
+      router.push('/hawk/pipeline/editor?draft=' + encodeURIComponent(nextId) + (copyDemo && id === OPERATOR_COPY_SOURCE ? '&from=operator-copy' : ''));
+    } catch (error) {
+      localStorage.removeItem(key);
+      msg.error(error instanceof Error ? error.message : '复制失败，请重试');
+    }
   };
 
   return (
     <div className="hawk-pipeline-page">
       {contextHolder}
+      {demoError && <Alert type="error" message={demoError} />}
       <div className="hawk-pipeline-page-header">
         <Typography.Title level={2}>工作流编排</Typography.Title>
         <Space size={12}>
@@ -206,7 +252,7 @@ export function PipelinePage() {
           children: (
             <div className="hawk-pipeline-card-list">
               {g.drafts.map((d) => (
-                <DraftCard key={d.id} draft={d} onDeleted={(id) => writeWorkspace({ ...workspace, groups: baseGroups.map(group => ({ ...group, drafts: group.drafts.filter(draft => draft.id !== id) })) })} onEditDesc={editDesc} onListed={listFlow} />
+                <DraftCard key={d.id} draft={d} onDeleted={(id) => writeWorkspace({ ...workspace, groups: baseGroups.map(group => ({ ...group, drafts: group.drafts.filter(draft => draft.id !== id) })) })} onEditDesc={editDesc} onListed={listFlow} onCopy={copyFlow} />
               ))}
             </div>
           ),

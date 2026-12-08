@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { declaredOutputs, extractSegment, nextGraphVersion, type LocalGraph } from './local-publish-model';
+import { blockedOnlineNodes, readCurrentOperatorMap, WORKSPACE_KEY } from '../../../src/lib/operator-publication';
+import { currentPrototypePublisher, type WorkflowPublication } from '../../../src/lib/prototype-account';
+import { resolveWorkflowReference } from './operator-availability';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
-type Flow = { id: string; name: string; description: string | null; status: 'published' | 'draft'; catalogueOnline?: boolean; internalGroup?: boolean; catalogue?: { name: string; description: string; type: string; domain: string }; outputs: string[]; version?: number; publishedId?: string; graphKey?: string };
+type Flow = { id: string; name: string; description: string | null; status: 'published' | 'draft'; catalogueOnline?: boolean; internalGroup?: boolean; catalogue?: { name: string; description: string; type: string; domain: string }; outputs: string[]; version?: number; publishedId?: string; graphKey?: string; publication?: WorkflowPublication };
 type Group = { project: string; projectId?: number; drafts: Flow[] };
 type Workspace = { groups: Group[]; projects: { id: number; name: string }[]; executors: Record<string, unknown>[] };
-const key = 'annotation-demo.local-workspace.v1';
 type Publication = { name: string; parts: { name: string; description: string }[] };
 export function LocalPublish({ draftId, title, segments, purpose, onClose, onPublished, onLocateBoundary }: { draftId: string; title: string; purpose?: 'trial'; segments?: { nodeIds: string[]; labels: string[] }[]; onClose: () => void; onPublished: (id?: string) => void; onLocateBoundary?: () => void }) {
   const [name, setName] = useState(segments ? `${title}执行器` : title);
@@ -23,7 +25,7 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
     const publishParts = publication ? parts.map((part, index) => ({ ...part, ...publication.parts[index] })) : parts;
     if ((segments && !publishName.trim()) || publishParts.some(part => !part.name.trim())) { setError('请补全执行器名称和工作流名称'); return; }
     try {
-      const workspace = JSON.parse(localStorage.getItem(key) ?? 'null') as Workspace | null;
+      const workspace = JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? 'null') as Workspace | null;
       if (!workspace?.groups) throw new Error('请从工作流列表打开编辑器后再发布');
       const stamp = Date.now();
       const versionPrefix = `annotation-demo.published.${draftId}.v`;
@@ -31,6 +33,8 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
       const flows: Flow[] = publishParts.map((part, index) => ({ id: segments ? `${draftId}-part-${stamp}-${index}` : draftId, name: segments ? part.name.trim() : (publishName.trim() || title || draftId), description: part.description.trim() || null, status: 'published', catalogueOnline: false, internalGroup: Boolean(segments), outputs: [] }));
       const group = workspace.groups.find(item => item.drafts.some(flow => flow.id === draftId));
       if (!group) throw new Error('没有可发布到的项目');
+      if (group.drafts.find(flow => flow.id === draftId)?.status === 'published') throw new Error('此工作流已发布，请从列表复制为新工作流');
+      const identity = { publisher: currentPrototypePublisher(), at: new Date(stamp).toISOString() };
       const projects = workspace.projects.filter(project => group.projectId === undefined ? project.name === group.project : project.id === group.projectId);
       if (segments && projects.length !== 1) throw new Error('草稿所属项目无法确定，请先在工作流列表选择有效项目');
       const projectId = projects.length === 1 ? projects[0].id : undefined;
@@ -40,10 +44,13 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
         flow.version = segments ? rootVersion : (previous?.version ?? (previous?.status === 'published' ? 1 : 0)) + 1;
         flow.publishedId = `${flow.id.startsWith('flow.') ? flow.id.replace(/@\d+$/, '') : 'flow.' + flow.id}@${flow.version}`;
         flow.graphKey = `annotation-demo.published.${flow.id}.v${flow.version}`;
+        flow.publication = identity;
       });
       group.drafts = [...flows, ...group.drafts.filter(flow => !flows.some(next => next.id === flow.id))];
       const graph = JSON.parse(localStorage.getItem('annotation-demo.graph.' + draftId) ?? 'null') as LocalGraph | null;
       if (!graph) throw new Error('请先保存草稿再发布');
+      const blocked = blockedOnlineNodes(graph, readCurrentOperatorMap(), resolveWorkflowReference);
+      if (blocked.length) throw new Error(blocked[0].message);
       const nextGraphs = publishParts.map(part => segments ? extractSegment(graph, part.nodeIds) : graph);
       flows.forEach((flow, index) => { flow.outputs = declaredOutputs(nextGraphs[index]); });
       const rootSnapshotKey = `${versionPrefix}${rootVersion}`;
@@ -56,7 +63,7 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
           localStorage.setItem(flow.graphKey!, JSON.stringify(nextGraphs[index]));
         });
         if (segments) localStorage.setItem(rootSnapshotKey, JSON.stringify({ ...graph, groupFlowIds: flows.map(flow => flow.publishedId) }));
-        localStorage.setItem(key, JSON.stringify(workspace));
+        localStorage.setItem(WORKSPACE_KEY, JSON.stringify(workspace));
       } catch (failure) {
         previous.forEach(item => { if (item.value === null) localStorage.removeItem(item.key); else localStorage.setItem(item.key, item.value); });
         throw failure;

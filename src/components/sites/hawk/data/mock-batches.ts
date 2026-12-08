@@ -68,7 +68,8 @@ export interface BatchRow {
   id: number;
   projectId: number;
   name: string;
-  workflow: string; // flow.xxx@N 风格
+  workflow: string; // Display name or legacy Flow ID.
+  workflowVersionId?: string;
   status: BatchStatus;
   total: number; // -1 表示尚未开始
   success: number;

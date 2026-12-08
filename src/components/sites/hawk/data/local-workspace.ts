@@ -1,3 +1,5 @@
+import { WORKSPACE_KEY } from '../../../../lib/operator-publication';
+export { WORKSPACE_KEY };
 import { normalizeExecutorTarget } from './executor-target';
 import { PIPELINE_GROUPS, type PipelineDraft, type PipelineGroup } from './mock-pipelines';
 import { useSyncExternalStore } from 'react';
@@ -40,7 +42,6 @@ export interface LocalExecutor {
   };
 }
 export interface LocalWorkspace { lastSimulationTick?: number; exportJobs?: ExportJob[]; trialRuns?: TrialInstance[]; groups: PipelineGroup[]; executors: LocalExecutor[]; projects: ProjectRow[]; batches: BatchRow[]; }
-export const WORKSPACE_KEY = 'annotation-demo.local-workspace.v2';
 export const WORKSPACE_EVENT = 'hawk-workspace-change';
 export const WORKSPACE_ERROR_EVENT = 'hawk-workspace-storage-error';
 export const WORKSPACE_RESUME_EVENT = 'hawk-workspace-runtime-resume';

@@ -9,7 +9,7 @@ import { DEFAULT_ACCOUNT, DEMO_ACCOUNTS, visibleNotices, type AccountId } from '
 import { beijingTime } from './data/delivery';
 import './message-center.css';
 
-const ACCOUNT_KEY = 'hawk.demo-account';
+import { DEMO_ACCOUNT_KEY as ACCOUNT_KEY } from '@/lib/prototype-account';
 const READ_KEY = 'hawk.message-read';
 const CHANGE_EVENT = 'hawk-message-preferences';
 const subscribe = (notify: () => void) => {

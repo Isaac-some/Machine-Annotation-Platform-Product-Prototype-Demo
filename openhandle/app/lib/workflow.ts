@@ -1,4 +1,5 @@
 import type { Edge, Node } from "@xyflow/react";
+import { PREVIEW_OPERATOR } from "../../../src/lib/operator-publication";
 import rawOperators from "../data/operators.json";
 
 export type FieldCardinality = "one" | "many" | string;
@@ -313,7 +314,14 @@ const flowDefinitions: FlowDefinition[] = [
   },
 ];
 
-export const operators: OperatorDefinition[] = [...controlOperators, ...handlerOperators];
+const normalizeDemo: OperatorDefinition = {
+  id: PREVIEW_OPERATOR, name: '文本字段规范化', description: '演示将文本字段去掉首尾空格。',
+  domains: ['table'], capabilities: [], behavior: 'transform', cardinality: '1:1', executionPattern: 'local',
+  inputs: [{ key: 'text', type: 'String', semanticType: 'text', cardinality: 'one' }], config: [],
+  outputs: [{ key: 'normalized_text', type: 'String', semanticType: 'text', cardinality: 'one' }],
+  risks: [], kind: 'handler',
+};
+export const operators: OperatorDefinition[] = [...controlOperators, ...handlerOperators, normalizeDemo];
 export const operatorMap = new Map(operators.map((operator) => [operator.id, operator]));
 export const edgeRelationOperatorIds: EdgeRelationOperatorId[] = ["control.transform"];
 export const edgeRelations = controlOperators.filter((operator) => edgeRelationOperatorIds.includes(operator.id as EdgeRelationOperatorId));
