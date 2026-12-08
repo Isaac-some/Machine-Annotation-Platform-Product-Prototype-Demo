@@ -1,22 +1,28 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { publicAsset, useRouter } from "@/lib/demo-navigation";
-import { Button, Empty, Form, Input, Modal, Popconfirm, Select, Switch, Table, Tag, Tooltip, Typography, message } from "antd";
-import { EditOutlined, ExportOutlined, LeftOutlined, PlusOutlined, PoweroffOutlined, RightOutlined, SaveOutlined, SearchOutlined } from "@ant-design/icons";
-import { AudioLines, Boxes, CircleDollarSign, Database, FileText, Gauge, Grid2X2, Image as ImageIcon, Layers, Map, Network, Package, ScanLine, ShieldCheck, Sparkles, Table2, Video, Workflow } from "lucide-react";
+import { Button, Empty, Form, Input, Modal, Popconfirm, Select, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from "antd";
+import { EditOutlined, ExportOutlined, LeftOutlined, PlusOutlined, PoweroffOutlined, RightOutlined, SaveOutlined, SearchOutlined, StarFilled, StarOutlined } from "@ant-design/icons";
+import { AudioLines, Boxes, Database, FileText, Grid2X2, Image as ImageIcon, Layers, Map, Package, ScanLine, ShieldCheck, Sparkles, Table2, Video, Workflow } from "lucide-react";
 import { OPERATOR_DETAIL, OPERATORS, OPERATOR_FILTERS, type OperatorCategory, type OperatorRow } from "../data/mock-operators";
 import { readWorkspace, useWorkspace, WORKSPACE_EVENT, writeWorkspace } from "../data/local-workspace";
-import type { PipelineDraft } from "../data/mock-pipelines";
+import { publishedFlowId, type PipelineDraft } from "../data/mock-pipelines";
+import { batchWorkflowOptions, sortByWorkflowFavorites, workflowVersionLabel } from "../data/batch-workflow-options";
+import { setWorkflowFavorite, useWorkflowFavorites } from "../data/workflow-favorites";
+import { canViewProject } from "../data/message-center";
+import { groupProjectId } from "../data/workspace-projects";
+import { useDemoAccount } from "../message-center";
+import { WorkflowCreateDialog } from "../pipeline/workflow-create-dialog";
 import { declaredWorkflowInputs } from "../data/workflow-input-fields";
-import { operators as editorOperators, domainLabels } from '../../../../../openhandle/app/lib/workflow';
-import { OPERATOR_MAP_KEY, OPERATOR_MAP_EVENT, PREVIEW_OPERATOR, blockedOnlineNodes, readOperatorMap, type PublicationGraph } from '@/lib/operator-publication';
+import { operators as editorOperators, domainLabels, isRateField, type ConfigField } from '../../../../../openhandle/app/lib/workflow';
+import { OPERATOR_MAP_KEY, OPERATOR_MAP_EVENT, PREVIEW_OPERATOR, readOperatorMap, type PublicationGraph } from '@/lib/operator-publication';
 import { OPERATOR_EDITOR_PATH } from '../data/operator-policy-demos';
-import { resolvePublishedReference } from '../data/workflow-publications';
+import { publishedGraphKey, workflowListingIssue } from '../data/workflow-publications';
 import styles from "./stage-map.module.css";
 
-type Metadata = { unitCost?: string; resourceLevel?: string; duration?: string; resourceType?: string; pressure?: string; usage?: string; prerequisite?: string; risks?: string; };
+type Metadata = { usage?: string; prerequisite?: string; risks?: string; };
 type LocalOperator = Omit<OperatorRow, 'category'> & Metadata & { category?: OperatorCategory; };
 const editorDefinitions = editorOperators.filter(op => op.kind === 'handler');
 const registeredOperators: LocalOperator[] = editorDefinitions.map((op, index) => {
@@ -58,76 +64,215 @@ const domainIcons = [Sparkles, Video, ImageIcon, FileText, Package, Table2, Shie
 const categoryDescriptions: Record<string, string> = {
   "IO / 读写交付": "读取、写入或交付数据与资源。", "Enrich / 补充字段": "为已有数据补充属性、标签或结果字段。", "Transform / 数据转换": "转换、规范化或重组已有数据。", "Filter / 校验过滤": "校验、筛选并保留符合要求的数据。", "Fanout / 拆分分发": "将一个输入拆分或分发为多个处理结果。",
 };
-function Status({ online, draft = false, unlisted = false }: { online: boolean; draft?: boolean; unlisted?: boolean }) { return <span className={online ? styles.online : styles.offline}>{online ? "已上线" : draft ? "待发布" : unlisted ? "未上线" : "已下线"}</span>; }
-function FieldTable({ fields }: { fields: (string | { key: string; type: string })[] }) {
-  return <Table size="small" pagination={false} rowKey="field" dataSource={fields.map(field => ({ field: typeof field === "string" ? field : field.key, type: typeof field === "string" ? "text" : field.type, desc: "-" }))} columns={[{ title: "字段", dataIndex: "field" }, { title: "类型", dataIndex: "type", width: 110 }, { title: "说明", dataIndex: "desc", width: 160 }]} />;
+type MapFlow = PipelineDraft & { legacy?: true; projectId?: number };
+type CatalogueStatus = "online" | "offline" | "unlisted";
+
+function Status({ label, online = false }: { label: string; online?: boolean }) {
+  return <span className={online ? styles.online : styles.offline}>{label}</span>;
 }
+
+function FlowStatus({ flow, state }: { flow: MapFlow; state?: CatalogueStatus }) {
+  if (flow.status === "draft") return <Status label="待发布" />;
+  return <span className={styles.flowStatus}>
+    <Status label="已发布" />
+    {state && <Status label={state === "online" ? "已上线" : state === "offline" ? "已下线" : "未上线"} online={state === "online"} />}
+  </span>;
+}
+
+// Snapshot evidence: these two tc-hawk ffmpeg stages use the CPU-accounted command runner.
+const COMPUTE_RESOURCES: Record<string, string> = {
+  "demo.ffmpeg.diy": "CPU",
+  "demo.ffmpeg.diy.list": "CPU",
+};
+
+function mapGraphKey(flow: MapFlow) {
+  if (flow.legacy) return "";
+  return flow.status === "published" ? publishedGraphKey(flow) : "annotation-demo.graph." + flow.id;
+}
+
+function FieldTable({ fields }: { fields: (string | { key: string; type: string; cardinality?: string })[] }) {
+  if (!fields.length) return <p className={styles.muted}>暂无字段记录</p>;
+  const rows = fields.map(field => typeof field === "string"
+    ? { name: field, type: "—" }
+    : { name: field.key, type: field.type + (field.cardinality === "many" ? "[]" : "") });
+  return <Table size="small" pagination={false} rowKey="name" dataSource={rows} columns={[
+    { title: "字段", dataIndex: "name", render: (value: string) => <code>{value}</code> },
+    { title: "类型", dataIndex: "type", width: "34%" },
+  ]} />;
+}
+
+function rateValue(value: unknown) {
+  if (typeof value !== "number" && typeof value !== "string") return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? String(number) : undefined;
+}
+
+function defaultConfigValue(field: ConfigField) {
+  return field.defaultValue?.trim() || field.constraints?.match(/(?:^|;)default:([^;]+)/)?.[1]?.trim();
+}
+
+function OperatorRates({ fields }: { fields: ConfigField[] }) {
+  const groups = [
+    { label: "QPS", fields: fields.filter(field => /qps/i.test(field.key)) },
+    { label: "并发", fields: fields.filter(field => !/qps/i.test(field.key)) },
+  ];
+  return <dl className={styles.rateGrid}>{groups.map(group => <div key={group.label}>
+    <dt>{group.label}</dt>
+    {group.fields.length ? group.fields.map(field => <dd key={field.key}>
+      {group.fields.length > 1 && <span>{field.key} </span>}
+      {rateValue(defaultConfigValue(field)) ?? <span>未记录</span>}
+    </dd>) : <dd><span>未记录</span></dd>}
+  </div>)}</dl>;
+}
+
+function WorkflowRates({ steps }: { steps: GraphNode[] }) {
+  const rows = steps.flatMap(node => {
+    const values = Object.entries(node.data?.config ?? {}).filter(([key, value]) => isRateField(key) && rateValue(value) !== undefined);
+    const qps = values.filter(([key]) => /qps/i.test(key));
+    const concurrency = values.filter(([key]) => !/qps/i.test(key));
+    const format = (entries: typeof values) => entries.map(([key, value]) => entries.length === 1 ? rateValue(value) : key + " " + rateValue(value)).join("、");
+    return values.length ? [{ id: node.id, name: node.data?.label || node.id, qps: format(qps) || "未记录", concurrency: format(concurrency) || "未记录" }] : [];
+  });
+  if (!rows.length) return <p className={styles.muted}>此版本未记录步骤级 QPS 或并发。</p>;
+  return <Table size="small" pagination={false} rowKey="id" dataSource={rows} columns={[
+    { title: "步骤", dataIndex: "name" }, { title: "QPS", dataIndex: "qps", width: "24%" },
+    { title: "并发", dataIndex: "concurrency", width: "28%" },
+  ]} />;
+}
+
 function isProcess(node: GraphNode) { return node.type !== "start" && node.type !== "end" && node.data?.kind !== "start" && node.data?.kind !== "end" && !["control.start", "control.result"].includes(node.data?.operatorId ?? node.data?.op ?? "") && !["开始", "结束"].includes(node.data?.label ?? ""); }
 
 export function StageMapPage() {
   const router = useRouter(); const pathname = usePathname(); const searchParams = useSearchParams();
   const flowMode = pathname.replace(/\/$/, "").endsWith("/flows");
   const workspace = useWorkspace(); const mapStore = useMapStore();
+  const account = useDemoAccount();
+  const favorites = useWorkflowFavorites(account);
   const [keyword, setKeyword] = useState(() => searchParams.get("operatorDemo") === "map" ? PREVIEW_OPERATOR : ""); const [domain, setDomain] = useState("全部算子");
   const [days, setDays] = useState<30 | 7>(30); const [status, setStatus] = useState("all"); const [offlineOnly, setOfflineOnly] = useState(false);
   const [selectedId, setSelectedId] = useState(() => searchParams.get("id") ?? String(OPERATORS[0].id));
+  const detailRef = useRef<HTMLElement>(null);
+  const [detailTab, setDetailTab] = useState("basic");
   const [editOpen, setEditOpen] = useState(false); const [flowIndex, setFlowIndex] = useState(0);
   const [form] = Form.useForm(); const [msg, contextHolder] = message.useMessage();
+  const [compose, setCompose] = useState<{ code: string; name: string }>();
+  const [listingFlow, setListingFlow] = useState<MapFlow>();
+  const [listingForm] = Form.useForm<NonNullable<PipelineDraft["catalogue"]>>();
+  const [listingSaving, setListingSaving] = useState(false);
   const operators = useMemo(() => [...OPERATORS, ...registeredOperators].map(op => ({
     ...op, ...mapStore.operators[String(op.id)], ...mapStore.operatorByCode[op.code],
     online: mapStore.operatorByCode[op.code]?.online ?? mapStore.operators[String(op.id)]?.online ?? op.online,
   })), [mapStore]);
-  const flows = useMemo(() => workspace.groups.flatMap(group => group.drafts.map(flow => ({ ...flow, project: group.project }))), [workspace.groups]);
-  const graphStore = useMemo(() => createGraphStore(flows.map(flow => flow.graphKey ?? 'annotation-demo.graph.' + flow.id)), [flows]);
+  const flows = useMemo<MapFlow[]>(() => {
+    const local = workspace.groups.flatMap(group => group.drafts.filter(flow => !flow.internalGroup)
+      .map(flow => ({ ...flow, projectId: groupProjectId(workspace, group) })));
+    const legacy = batchWorkflowOptions(workspace.groups).flatMap(({ value, label, flow }) =>
+      flow ? [] : [{ id: value, publishedId: value, name: label, description: null, status: "published" as const, outputs: [], legacy: true as const }],
+    );
+    return [...local, ...legacy];
+  }, [workspace]);
+  const graphStore = useMemo(() => createGraphStore(flows.map(mapGraphKey)), [flows]);
   const graphSnapshot = useSyncExternalStore(graphStore.subscribe, graphStore.snapshot, () => '[]');
-  const savedGraphs = useMemo(() => { try { return (JSON.parse(graphSnapshot) as (string | null)[]).map(raw => { try { return JSON.parse(raw ?? "null") as Graph | null; } catch { return null; } }); } catch { return []; } }, [graphSnapshot]);
-  const flowOnline = (flow: PipelineDraft) => flow.status === "published" && flow.catalogueOnline !== false && mapStore.flowAvailability[flow.id] !== false;
+  const savedGraphs = useMemo(() => {
+    try {
+      return (JSON.parse(graphSnapshot) as (string | null)[]).map(raw => {
+        try { return JSON.parse(raw ?? "null") as Graph | null; } catch { return null; }
+      });
+    } catch { return []; }
+  }, [graphSnapshot]);
+  const flowState = (flow: MapFlow): CatalogueStatus | undefined => {
+    if (flow.status !== "published" || flow.legacy) return undefined;
+    if (flow.catalogueOnline !== true) return "unlisted";
+    return mapStore.flowAvailability[flow.id] === false ? "offline" : "online";
+  };
   const referenceIndex = useMemo(() => {
     const index = new globalThis.Map<string, typeof flows>();
     flows.forEach((flow, row) => {
-      if (flow.status !== 'published' || flow.catalogueOnline === false || mapStore.flowAvailability[flow.id] === false) return;
+      if (flow.status !== 'published' || flow.catalogueOnline !== true || mapStore.flowAvailability[flow.id] === false) return;
       const codes = new Set(savedGraphs[row]?.nodes?.map(node => node.data?.operatorId ?? node.data?.op).filter((code): code is string => Boolean(code)));
       codes.forEach(code => index.set(code, [...(index.get(code) ?? []), flow]));
     });
     return index;
   }, [flows, savedGraphs, mapStore.flowAvailability]);
   const references = (op: LocalOperator) => referenceIndex.get(op.code) ?? [];
+  const operatorState = (op: LocalOperator): CatalogueStatus => op.online ? "online" :
+    op.code === PREVIEW_OPERATOR && mapStore.operatorByCode[op.code]?.online === undefined ? "unlisted" : "offline";
   const filteredOperators = operators.filter(op => {
     const text = [op.name, op.code, op.category, ...op.tags].join(" ").toLowerCase();
     const domainMatch = domain === "全部算子" || op.tags.includes(domain) || (domain === "AI 打标与模型" && op.tags.includes("模型调用")) || (domain === "表格与字段处理" && op.tags.includes("字段处理"));
-    return text.includes(keyword.trim().toLowerCase()) && domainMatch && (status === "all" || op.online === (status === "online")) && (!offlineOnly || (op.online && references(op).length === 0));
+    return text.includes(keyword.trim().toLowerCase()) && domainMatch && (status === "all" || operatorState(op) === status) && (!offlineOnly || (op.online && references(op).length === 0));
   });
-  const filteredFlows = flows.filter((flow, index) => !flow.internalGroup && flow.catalogueOnline !== false && [flow.name, flow.id, flow.description ?? "", flow.project, ...(savedGraphs[index]?.nodes?.filter(isProcess).map(node => node.data?.label ?? node.data?.operatorId) ?? [])].join(" ").toLowerCase().includes(keyword.trim().toLowerCase()) && (status === "all" || flowOnline(flow) === (status === "online")) && (!offlineOnly || flowOnline(flow)));
-  const selectedOp = filteredOperators.find(op => String(op.id) === selectedId) ?? filteredOperators[0];
-  const selectedFlow = filteredFlows.find(flow => flow.id === selectedId) ?? filteredFlows[0];
+  const visibleFlows = flows.filter(flow => flow.status === "published" ||
+    canViewProject(account, workspace.projects.find(project => project.id === flow.projectId)));
+  const filteredFlows = sortByWorkflowFavorites(visibleFlows.filter(flow => {
+    const index = flows.indexOf(flow);
+    const terms = [flow.name, flow.id, publishedFlowId(flow), flow.description ?? "",
+      workspace.projects.find(project => project.id === flow.projectId)?.name ?? "",
+      ...(savedGraphs[index]?.nodes?.filter(isProcess).map(node => node.data?.label ?? node.data?.operatorId) ?? [])];
+    const state = flowState(flow);
+    return terms.join(" ").toLowerCase().includes(keyword.trim().toLowerCase())
+      && (status === "all" || state === status || (status === "draft" && flow.status === "draft"))
+      && (!offlineOnly || state === "online");
+  }), favorites, flow => flow.status === "published" ? publishedFlowId(flow) : "");
+  const selectedOp = filteredOperators.find(op => String(op.id) === selectedId || op.code === selectedId) ?? filteredOperators[0];
+  const selectedFlow = filteredFlows.find(flow => flow.id === selectedId ||
+    (flow.status === "published" && publishedFlowId(flow) === selectedId)) ?? filteredFlows[0];
   const activeFlow = flowMode ? selectedFlow : undefined;
-  const graph = useGraph(activeFlow ? activeFlow.graphKey ?? "annotation-demo.graph." + activeFlow.id : undefined);
+  const graph = useGraph(activeFlow ? mapGraphKey(activeFlow) : undefined);
   const steps = graph?.nodes?.filter(isProcess) ?? [];
   const entryFields = declaredWorkflowInputs(graph) ?? [];
   const title = flowMode ? selectedFlow?.name : selectedOp?.name || selectedOp?.code;
   const selectedDefinition = editorDefinitions.find(op => op.id === selectedOp?.code);
-  const neverListed = selectedOp?.code === PREVIEW_OPERATOR && mapStore.operatorByCode[PREVIEW_OPERATOR]?.online === undefined;
+  const neverListed = selectedOp && operatorState(selectedOp) === "unlisted";
   const [listing, setListing] = useState(false);
-  const code = flowMode ? selectedFlow?.id : selectedOp?.code;
-  const online = flowMode ? !!selectedFlow && flowOnline(selectedFlow) : selectedOp?.online ?? false;
+  const code = flowMode && selectedFlow?.status === "published" ? publishedFlowId(selectedFlow) : flowMode ? selectedFlow?.id : selectedOp?.code;
+  const catalogueState = selectedFlow && flowState(selectedFlow);
+  const online = flowMode ? catalogueState === "online" : selectedOp?.online ?? false;
+  const canManageFlow = !!selectedFlow && !selectedFlow.legacy &&
+    canViewProject(account, workspace.projects.find(project => project.id === selectedFlow.projectId));
+  const selectedFavorite = activeFlow?.status === "published" && code !== undefined && favorites.includes(code);
+  const resource = selectedOp && COMPUTE_RESOURCES[selectedOp.code];
+  const operatorRateFields = selectedDefinition?.config.filter(field => isRateField(field.key)) ?? [];
+  const operatorAdvancedFields = selectedDefinition?.config.filter(field => !isRateField(field.key)) ?? [];
+  const composeAvailable = !!selectedOp && selectedOp.online && !!selectedDefinition;
   const description = flowMode ? selectedFlow?.description ?? "暂无简介" : selectedOp?.description;
   const linkedFlows = selectedOp ? references(selectedOp) : [];
   const linkedFlow = linkedFlows[flowIndex % Math.max(1, linkedFlows.length)];
+  const operatorStatus = (op: LocalOperator) => op.online ? "已上线" : operatorState(op) === "unlisted" ? "未上线" : "已下线";
   const metric = (op: Pick<OperatorRow, "calls30d">) => days === 30 ? op.calls30d.toLocaleString("en-US") : Math.floor(op.calls30d * 7 / 30).toLocaleString("en-US");
-  const selectItem = (id: string) => { setSelectedId(id); setFlowIndex(0); router.replace("/hawk/stage-map" + (flowMode ? "/flows" : "") + "?id=" + encodeURIComponent(id), { scroll: false }); };
-  const switchMode = (mode: "op" | "flow") => { setKeyword(""); setDomain("全部算子"); setStatus("all"); setOfflineOnly(false); router.push("/hawk/stage-map" + (mode === "flow" ? "/flows" : "")); };
+  const selectItem = (id: string) => {
+    setSelectedId(id);
+    setDetailTab("basic");
+    setFlowIndex(0);
+    router.replace("/hawk/stage-map" + (flowMode ? "/flows" : "") + "?id=" + encodeURIComponent(id), { scroll: false });
+    const detail = detailRef.current;
+    if (!detail) return;
+    detail.scrollTop = 0;
+    if (window.getComputedStyle(detail).getPropertyValue("--stacked-detail") === "1") {
+      requestAnimationFrame(() => {
+        detail.focus({ preventScroll: true });
+        detail.scrollIntoView({ block: "start" });
+      });
+    }
+  };
+  const switchMode = (mode: "op" | "flow") => { setDetailTab("basic"); setKeyword(""); setDomain("全部算子"); setStatus("all"); setOfflineOnly(false); router.push("/hawk/stage-map" + (mode === "flow" ? "/flows" : "")); };
   const openEdit = () => {
     form.resetFields();
     if (flowMode && selectedFlow) form.setFieldsValue({ name: selectedFlow.name, description: selectedFlow.description ?? "", usage: mapStore.flowUsage[selectedFlow.id] ?? "" });
     else if (selectedOp) form.setFieldsValue({ ...selectedOp, tags: selectedOp.tags });
     setEditOpen(true);
   };
+  const toggleFavorite = () => {
+    if (activeFlow?.status !== "published" || !code) return;
+    try { setWorkflowFavorite(account, code, !selectedFavorite); setSelectedId(code); }
+    catch { msg.error("收藏状态保存失败，请重试"); }
+  };
   const saveEdit = async () => {
     try {
       const values = await form.validateFields();
       if (flowMode && selectedFlow) {
         const current = readWorkspace();
-        writeWorkspace({ ...current, groups: current.groups.map(group => ({ ...group, drafts: group.drafts.map(flow => flow.id === selectedFlow.id ? { ...flow, name: values.name, description: values.description } : flow) })) });
+        if (!await writeWorkspace({ ...current, groups: current.groups.map(group => ({ ...group, drafts: group.drafts.map(flow => flow.id === selectedFlow.id ? { ...flow, name: values.name, description: values.description } : flow) })) })) throw new Error("保存失败");
         saveMap({ ...mapStore, flowUsage: { ...mapStore.flowUsage, [selectedFlow.id]: values.usage ?? "" } });
       } else if (selectedOp) {
         const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(localStorage.getItem(MAP_KEY)) };
@@ -137,63 +282,237 @@ export function StageMapPage() {
       setEditOpen(false); msg.success(listing ? "已上线，可以在工作流编排中使用" : "已保存到本地原型");
     } catch (error) { if (error instanceof Error) msg.error("保存失败，请检查本地存储后重试"); }
   };
+  function currentManagedFlow(id: string) {
+    const current = readWorkspace();
+    const group = current.groups.find(item => item.drafts.some(flow => flow.id === id));
+    const project = group && current.projects.find(item => item.id === groupProjectId(current, group));
+    const flow = group?.drafts.find(item => item.id === id);
+    return flow?.status === "published" && !flow.internalGroup && canViewProject(account, project) ? flow : undefined;
+  }
+
+  async function saveFlowListing() {
+    if (!listingFlow || listingSaving) return;
+    setListingSaving(true);
+    try {
+      const values = await listingForm.validateFields();
+      const flow = currentManagedFlow(listingFlow.id);
+      if (!flow) { msg.error("工作流当前不可操作，请刷新后重试"); return; }
+      const issue = workflowListingIssue(flow);
+      if (issue) { msg.error(issue); return; }
+      const current = readWorkspace();
+      const catalogue = { name: values.name.trim(), description: values.description.trim(), type: values.type.trim(), domain: values.domain.trim() };
+      const groups = current.groups.map(group => ({
+        ...group, drafts: group.drafts.map(item => item.id === flow.id ? { ...item, catalogueOnline: true, catalogue } : item),
+      }));
+      if (!await writeWorkspace({ ...current, groups })) throw new Error("保存失败");
+      const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(localStorage.getItem(MAP_KEY)) };
+      if (live.flowAvailability[flow.id] === false) {
+        saveMap({ ...live, flowAvailability: { ...live.flowAvailability, [flow.id]: true } });
+      }
+      setListingFlow(undefined);
+      msg.success("已上线，可在工作流编排中复用");
+    } catch (error) {
+      if (!error || typeof error !== "object" || !("errorFields" in error)) msg.error("上线资料保存失败，请重试");
+    } finally { setListingSaving(false); }
+  }
+
   const changeOnline = () => {
     try {
       const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(localStorage.getItem(MAP_KEY)) };
       if (flowMode && selectedFlow) {
-        if (selectedFlow.status !== "published") return;
-        if (!online) {
-          if (!graph?.nodes) { msg.error('此工作流缺少可核对的发布快照'); return; }
-          const blocked = blockedOnlineNodes({ nodes: graph.nodes }, live, resolvePublishedReference);
-          if (blocked.length) { msg.error(blocked[0].message); return; }
+        const flow = currentManagedFlow(selectedFlow.id);
+        if (!flow) { msg.error("工作流当前不可操作，请刷新后重试"); return; }
+        if (flow.catalogueOnline !== true) {
+          const issue = workflowListingIssue(flow);
+          if (issue) { msg.error(issue); return; }
+          listingForm.setFieldsValue(flow.catalogue ?? { name: flow.name, description: flow.description ?? "", type: "", domain: "" });
+          setListingFlow(selectedFlow);
+          return;
         }
-        saveMap({ ...live, flowAvailability: { ...live.flowAvailability, [selectedFlow.id]: !online } });
+        const isOnline = live.flowAvailability[flow.id] !== false;
+        if (!isOnline) {
+          const issue = workflowListingIssue(flow);
+          if (issue) { msg.error(issue); return; }
+        }
+        saveMap({ ...live, flowAvailability: { ...live.flowAvailability, [flow.id]: !isOnline } });
+        msg.success(isOnline ? "已下线（本地）" : "已上线，可在工作流编排中复用");
       } else if (selectedOp) {
-        if (!online && (!selectedOp.name.trim() || !selectedOp.description.trim() || !selectedOp.category || !selectedOp.tags.length)) {
+        const updated = { ...selectedOp, ...live.operatorByCode[selectedOp.code] };
+        if (!updated.online && (!updated.name.trim() || !updated.description.trim() || !updated.category || !updated.tags.length)) {
           openEdit(); setListing(true); return;
         }
-        saveMap({ ...live, operatorByCode: { ...live.operatorByCode, [selectedOp.code]: { ...live.operatorByCode?.[selectedOp.code], online: !online } } });
+        saveMap({ ...live, operatorByCode: { ...live.operatorByCode, [selectedOp.code]: { ...live.operatorByCode?.[selectedOp.code], online: !updated.online } } });
+        msg.success(updated.online ? "已下线（本地）" : "已上线，可以在工作流编排中使用");
       }
-      msg.success("已" + (online ? "下线" : "上线") + "（本地）");
     } catch { msg.error("保存失败，请检查本地存储后重试"); }
   };
-  const openFlow = (flow: PipelineDraft) => router.push("/hawk/pipeline/editor?draft=" + encodeURIComponent(flow.id) + "&title=" + encodeURIComponent(flow.name));
 
   return <div className={styles.page}>{contextHolder}<div className={styles.root}>
     <header className={styles.header}><div className={styles.heading}><span className={styles.mapIcon}><Map size={24} /></span><h2>算子地图</h2></div><div className={styles.modeSwitch}><button className={!flowMode ? styles.activeMode : ""} onClick={() => switchMode("op")}><Layers size={14} />算子</button><button className={flowMode ? styles.activeMode : ""} onClick={() => switchMode("flow")}><Workflow size={14} />工作流</button></div></header>
     <div className={styles.layout}>
-      <aside className={styles.sidebar}><div className={styles.filters}>
+      <aside className={styles.sidebar} aria-label={flowMode ? "工作流列表" : "算子列表"}><div className={styles.filters}>
         <div className={styles.search}><Input allowClear prefix={<SearchOutlined />} placeholder={flowMode ? "搜索 Flow 名称、ID、步骤..." : "搜索算子名称、ID、领域..."} value={keyword} onChange={event => setKeyword(event.target.value)} /></div>
         {!flowMode && <div className={styles.domains}><button className={domain === "全部算子" ? styles.activeDomain : ""} onClick={() => setDomain("全部算子")}><Boxes size={14} /><span>全部算子</span></button>{domains.map((name, index) => { const Icon = domainIcons[index]; return <Tooltip key={name} title={name}><button aria-label={name} className={domain === name ? styles.activeDomain : ""} onClick={() => setDomain(name)}><Icon size={14} /></button></Tooltip>; })}</div>}
-        <div className={styles.filterMeta}><span className={styles.count}>{flowMode ? filteredFlows.length : filteredOperators.length} 项</span><Tooltip title={days === 7 ? "本地演示：按近 30 天调用量的 7/30 折算，非真实 7 天统计" : "本地演示调用量"}><div className={styles.metricSwitch}><button className={days === 30 ? styles.activeMetric : ""} onClick={() => setDays(30)}>近 30 天</button><button className={days === 7 ? styles.activeMetric : ""} onClick={() => setDays(7)}>近 7 天</button></div></Tooltip><Select aria-label="上线状态" value={status} onChange={setStatus} options={[{ value: "all", label: "全部" }, { value: "online", label: "已上线" }, { value: "offline", label: "已下线" }]} className={styles.statusSelect} /><span className={styles.offlineFilter}>仅看可下线<Switch size="small" checked={offlineOnly} onChange={setOfflineOnly} /></span></div>
+        <div className={styles.filterMeta}>
+          <span className={styles.count}>{flowMode ? filteredFlows.length : filteredOperators.length} 项</span>
+          {!flowMode && <Tooltip title={days === 7 ? "本地演示：按近 30 天调用量的 7/30 折算，非真实 7 天统计" : "本地演示调用量"}>
+            <div className={styles.metricSwitch}><button className={days === 30 ? styles.activeMetric : ""} onClick={() => setDays(30)}>近 30 天</button><button className={days === 7 ? styles.activeMetric : ""} onClick={() => setDays(7)}>近 7 天</button></div>
+          </Tooltip>}
+          <Select aria-label="上线状态" value={status} onChange={setStatus} options={[
+            { value: "all", label: "全部" }, { value: "online", label: "已上线" }, { value: "offline", label: "已下线" },
+            { value: "unlisted", label: "未上线" },
+            ...(flowMode ? [{ value: "draft", label: "待发布" }] : []),
+          ]} className={styles.statusSelect} />
+          <span className={styles.offlineFilter}>仅看可下线<Switch aria-label="仅看可下线" size="small" checked={offlineOnly} onChange={setOfflineOnly} /></span>
+        </div>
       </div><div className={styles.list}>
-        {!flowMode ? filteredOperators.map(op => <button key={op.id} className={styles.listItem + " " + (op.id === selectedOp?.id ? styles.selectedItem : "")} onClick={() => selectItem(String(op.id))}><span className={styles.itemIcon}>{op.code.slice(0, 1)}</span><div className={styles.itemHeader}><div className={styles.itemTitle}><strong title={op.name || op.code}>{op.name || op.code}</strong><Status online={op.online} unlisted={op.code === PREVIEW_OPERATOR && mapStore.operatorByCode[op.code]?.online === undefined} /></div><span className={styles.itemArrow}>›</span></div><div className={styles.itemCode}>{op.code}</div><div className={styles.itemSub}>{op.category ?? "未填写类型"}</div><div className={styles.itemTags}><span className={styles.categoryTag}>{op.category ?? "未填写类型"}</span><span className={styles.callStat}>⌁ 近 {days} 天 {metric(op)}</span></div><p className={styles.itemDescription}>{op.description || "暂无简介"}</p><div className={styles.itemDomain}>{op.tags.join(",")}</div></button>) : filteredFlows.map(flow => <button key={flow.id} className={styles.listItem + " " + styles.flowItem + " " + (flow.id === selectedFlow?.id ? styles.selectedItem : "")} onClick={() => selectItem(flow.id)}><span className={styles.itemIcon + " " + styles.flowItemIcon}><Workflow size={14} /></span><div className={styles.itemHeader}><div className={styles.itemTitle}><strong title={flow.name}>{flow.name}</strong><Status online={flowOnline(flow)} draft={flow.status !== "published"} /></div><span className={styles.itemArrow}>›</span></div><div className={styles.itemCode}>{flow.id}</div><div className={styles.itemSub}>{savedGraphs[flows.findIndex(item => item.id === flow.id)] ? (savedGraphs[flows.findIndex(item => item.id === flow.id)]?.nodes?.filter(isProcess).length ?? 0) + " 个步骤" : "未保存画布"}</div><div className={styles.itemTags}><span className={styles.callStat}>⌁ 近 {days} 天 —</span></div><p className={styles.itemDescription}>{flow.description || "暂无简介"}</p></button>)}
+        {!flowMode ? filteredOperators.map(op => <Tooltip key={op.id} title={op.description || undefined} placement="bottomLeft" trigger={["hover", "focus"]} classNames={{ root: styles.descriptionTooltip }}>
+          <button type="button" className={styles.listItem + (op.id === selectedOp?.id ? " " + styles.selectedItem : "")}
+            data-operator-code={op.code} aria-pressed={op.id === selectedOp?.id} onClick={() => selectItem(String(op.id))}>
+            <span className={styles.itemIcon} aria-hidden="true"><Layers size={16} /></span>
+            <span className={styles.itemBody}>
+              <span className={styles.itemHeader}>
+                <span className={styles.itemTitle}>
+                  <strong>{op.name || op.code}</strong><Status label={operatorStatus(op)} online={op.online} />
+                </span>
+                {op.calls30d > 0 && <span className={styles.callStat} aria-label={`近 ${days} 天调用量 ${metric(op)} 次`}>{metric(op)} 次</span>}
+              </span>
+              <span className={styles.itemDescription}>{op.description || "暂无简介"}</span>
+            </span>
+          </button>
+        </Tooltip>) : filteredFlows.map(flow => {
+          const published = flow.status === "published";
+          const identity = published ? publishedFlowId(flow) : flow.id;
+          const revision = published && !flow.legacy ? workflowVersionLabel(identity) : "";
+          const favorite = published && favorites.includes(identity);
+          return <Tooltip key={identity} title={flow.description || undefined} placement="bottomLeft" trigger={["hover", "focus"]} classNames={{ root: styles.descriptionTooltip }}>
+            <button type="button" className={styles.listItem + (flow.id === selectedFlow?.id ? " " + styles.selectedItem : "")}
+              data-workflow-version={published ? identity : undefined} aria-pressed={flow.id === selectedFlow?.id} onClick={() => selectItem(identity)}>
+              <span className={styles.itemIcon + " " + styles.flowItemIcon} aria-hidden="true"><Workflow size={16} /></span>
+              <span className={styles.itemBody}>
+                <span className={styles.itemHeader}>
+                  <span className={styles.itemTitle}>
+                    <strong title={flow.name}>{flow.name}</strong>{revision && <span className={styles.revision}>{revision}</span>}
+                    {favorite && <StarFilled className={styles.favorite} aria-label="已收藏" />}
+                  </span>
+                  <FlowStatus flow={flow} state={flowState(flow)} />
+                </span>
+                <span className={styles.itemDescription}>{flow.description || "暂无简介"}</span>
+              </span>
+            </button>
+          </Tooltip>;
+        })}
         {(flowMode ? filteredFlows : filteredOperators).length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={"没有匹配的" + (flowMode ? "工作流" : "算子")} />}
       </div></aside>
-      <main className={styles.detail}>{title ? <>
-        <div className={styles.detailHeader}><span className={styles.detailIcon + " " + (flowMode ? styles.flowDetailIcon : "")}>{flowMode ? <Workflow size={24} /> : <Layers size={24} />}</span><div className={styles.detailTitleWrap}><div className={styles.kicker}>{flowMode ? "FLOW / 工作流" : "HANDLER / 算子"}<Status online={online} draft={flowMode && selectedFlow?.status !== "published"} unlisted={!flowMode && neverListed} /></div><h3>{title}</h3><Typography.Text className={styles.detailCode} copyable={{ text: code }}>{code}</Typography.Text><div className={styles.capabilityLabel}>能力描述</div><p className={styles.detailDescription}>{description || "暂无简介"}</p></div></div>
-        <div className={styles.actionBar}><Button icon={<EditOutlined />} onClick={() => { setListing(false); openEdit(); }}>编辑</Button><Popconfirm title={"确认" + (online ? "下线" : "上线") + (flowMode ? "工作流" : "算子") + "？"} description={flowMode ? "管理编排复用资格。" : online ? "移出新编排候选。已发布工作流及其批次可继续使用。" : "上线后可在工作流编排中使用。"} onConfirm={changeOnline} okText="确认" cancelText="取消"><Button icon={<PoweroffOutlined />} disabled={flowMode && selectedFlow?.status !== "published"}>{online ? "下线" : "上线"}</Button></Popconfirm></div>
-        {!flowMode && selectedOp?.code === PREVIEW_OPERATOR && searchParams.get('operatorDemo') === 'map' && <p><a href={publicAsset(OPERATOR_EDITOR_PATH)}>去编排验证候选</a></p>}
-        {flowMode && selectedFlow ? <>
-          <section className={styles.section}><div className={styles.flowInfo}><div><span>服务场景</span><p>{mapStore.flowUsage[selectedFlow.id] || "-"}</p></div><div><span>最近运行</span><p>-</p></div><div><span>步骤数</span><p>{graph ? steps.length + " 个" : "未保存画布"}</p></div></div></section>
-          <section className={styles.section}><h4 className={styles.smallHeading}><Workflow size={14} />处理链路</h4>{steps.length ? steps.map((node, index) => <div className={styles.processItem} key={node.id}><span className={styles.processIndex}>{index + 1}</span><div><button className={styles.processLink} onClick={() => openFlow(selectedFlow)}>{node.data?.label || node.id}<ExportOutlined /></button><div className={styles.processCode}>{node.data?.operatorId || node.data?.op || node.id}</div></div><Button size="small" icon={<EditOutlined />} onClick={() => openFlow(selectedFlow)}>编辑</Button></div>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无本地画布快照" />}<Button onClick={() => openFlow(selectedFlow)} icon={<ExportOutlined />}>查看编排画布</Button></section>
-          <section className={styles.section}><h3 className={styles.fieldsHeading}><ExportOutlined />入口字段</h3><div className={styles.fieldTags}>{entryFields.length ? entryFields.map(field => <Tag key={field}>{field}</Tag>) : <span className={styles.muted}>暂无入口字段定义</span>}</div></section><section className={styles.section}><h3 className={styles.fieldsHeading}><ExportOutlined />输出字段</h3><div className={styles.fieldTags}>{selectedFlow.outputs.length ? selectedFlow.outputs.map(field => <Tag key={field}>{field}</Tag>) : <span className={styles.muted}>暂无输出字段</span>}</div></section>
-        </> : selectedOp && <>
-          <div className={styles.stats}><div><span><CircleDollarSign size={14} />单次成本</span><strong>{selectedOp.unitCost || "-"}</strong></div><div><span><Network size={14} />资源占用等级</span><strong>{selectedOp.resourceLevel || "-"}</strong></div><div><span><Gauge size={14} />耗时</span><strong>{selectedOp.duration || "-"}</strong></div></div>
-          <section className={styles.section}><h4>消费属性</h4><div className={styles.consumption}><div><span>算力资源类型</span><p>{selectedOp.resourceType || "-"}</p></div><div><span>主要压力因素</span><p>{selectedOp.pressure || "-"}</p></div></div></section>
-          <section className={styles.section + " " + styles.classification}><div className={styles.classificationTags}>{selectedOp.tags.map(tag => <span key={tag} className={styles.domainTag}>{tag}</span>)}<span className={styles.categoryTag}>{selectedOp.category}</span></div><p>{selectedOp.category ? categoryDescriptions[selectedOp.category] : "暂无类型与领域资料"}</p></section>
-          <section className={styles.section}><div className={styles.flowPanel}><div className={styles.flowPanelHeader}><div><h4>当前参与的 Flow</h4><p>仅展示已上线的 Flow。</p></div><span>{linkedFlows.length} 条</span><Button aria-label="上一个 Flow" icon={<LeftOutlined />} disabled={linkedFlows.length < 2} onClick={() => setFlowIndex(index => (index - 1 + linkedFlows.length) % linkedFlows.length)} /><Button aria-label="下一个 Flow" icon={<RightOutlined />} disabled={linkedFlows.length < 2} onClick={() => setFlowIndex(index => index + 1)} /></div>{linkedFlow ? <div className={styles.linkedFlow}><button onClick={() => { router.push("/hawk/stage-map/flows?id=" + linkedFlow.id); setSelectedId(linkedFlow.id); }}>{linkedFlow.name}<ExportOutlined /></button><p>{linkedFlow.description || "暂无简介"}</p><span>{linkedFlow.outputs.join(", ")}</span></div> : <div className={styles.flowEmpty}>暂无已收录的参与记录。</div>}</div></section>
-          <section className={styles.section}><h4>历史参与的 Flow</h4><p className={styles.muted}>仅供演示超管追溯，不代表当前可用。</p><div className={styles.historyEmpty}>暂无<br /><span>暂无已收录的参与记录。</span></div></section>
-          <section className={styles.section}><h4>适合什么时候使用</h4><p>{selectedOp.usage || "-"}</p><h4>使用前先确认</h4><p>{selectedOp.prerequisite || "-"}</p></section>
-          <section className={styles.section}><h3 className={styles.fieldsHeading}>输入</h3><FieldTable fields={selectedDefinition?.inputs ?? OPERATOR_DETAIL.inputs.map(field => field.field)} /></section>
-          <section className={styles.section}><h3 className={styles.fieldsHeading}>配置</h3>{selectedDefinition ? (selectedDefinition.config.length ? selectedDefinition.config.map(field => <p key={field.key}>{field.key}</p>) : <p>暂无配置字段</p>) : (["src", "dst"] as const).map(side => <div className={styles.configGroup} key={side}><strong>{side}</strong><div>{OPERATOR_DETAIL.config[side].map(field => <label key={field.key}><span>{field.key}</span><Input placeholder={field.placeholder || "-"} readOnly /></label>)}</div></div>)}</section>
-          <section className={styles.section}><h3 className={styles.fieldsHeading}>输出</h3><FieldTable fields={selectedDefinition?.outputs ?? OPERATOR_DETAIL.outputFields} /></section><section className={styles.section}><h4>使用提醒</h4><p className={styles.muted}>{selectedOp.risks || "暂无使用提醒"}</p></section>
-        </>}
+      <main className={styles.detail} ref={detailRef} tabIndex={-1} aria-label="详情">{title ? <>
+        <div className={styles.detailOverview}><div className={styles.detailHeader}>
+          <span className={styles.detailIcon + " " + (flowMode ? styles.flowDetailIcon : "")}>{flowMode ? <Workflow size={24} /> : <Layers size={24} />}</span>
+          <div className={styles.detailTitleWrap}>
+            <div className={styles.kicker}>{flowMode ? "FLOW / 工作流" : "HANDLER / 算子"}
+              {activeFlow ? <FlowStatus flow={activeFlow} state={catalogueState} />
+                : <Status label={online ? "已上线" : neverListed ? "未上线" : "已下线"} online={online} />}
+            </div>
+            <h3>{title}</h3>
+            <Typography.Text className={styles.detailCode} copyable={{ text: code }}>{code}</Typography.Text>
+            <p className={styles.detailDescription}>{description || "暂无简介"}</p>
+          </div>
+        </div>
+        <div className={styles.actionBar}>
+          {(!flowMode || canManageFlow) && <Button icon={<EditOutlined />} onClick={() => { setListing(false); openEdit(); }}>编辑</Button>}
+          {(!flowMode || (canManageFlow && activeFlow?.status === "published")) && (flowMode && catalogueState === "unlisted"
+            ? <Button aria-label="上线" icon={<PoweroffOutlined />} onClick={changeOnline}>上线</Button>
+            : <Popconfirm title={"确认" + (online ? "下线" : "上线") + (flowMode ? "工作流" : "算子") + "？"}
+              description={flowMode ? online ? "下线后将移出编排复用目录，仍可用于创建批次。" : "上线后可在编排中作为 Flow 复用。"
+                : online ? "移出新编排候选。已发布工作流及其批次可继续使用。" : "上线后可在工作流编排中使用。"}
+              onConfirm={changeOnline} okText="确认" cancelText="取消">
+              <Button aria-label={online ? "下线" : "上线"} icon={<PoweroffOutlined />}>{online ? "下线" : "上线"}</Button>
+            </Popconfirm>)}
+          {!flowMode && selectedOp?.online && (composeAvailable
+            ? <Button type="primary" onClick={() => setCompose({ code: selectedOp.code, name: selectedOp.name })}>去编排</Button>
+            : <Tooltip title="此算子暂无编排节点定义"><span><Button disabled>暂不可编排</Button></span></Tooltip>)}
+          {activeFlow?.status === "published" &&
+            <Button icon={selectedFavorite ? <StarFilled className={styles.favorite} /> : <StarOutlined />}
+              aria-label={selectedFavorite ? "取消收藏" : "收藏"} aria-pressed={!!selectedFavorite} onClick={toggleFavorite}>{selectedFavorite ? "取消收藏" : "收藏"}</Button>}
+        </div>
+        </div>
+        {!flowMode && selectedOp?.code === PREVIEW_OPERATOR && searchParams.get("operatorDemo") === "map" &&
+          <p className={styles.demoLink}><a href={publicAsset(OPERATOR_EDITOR_PATH)}>查看编排候选演示</a></p>}
+        <Tabs className={styles.detailTabs} animated={false} aria-label="配置分区" activeKey={detailTab} onChange={setDetailTab} items={[
+          { key: "basic", label: "基础配置", children: <>
+            <section className={styles.section}>
+              <h4 className={styles.fieldsHeading}>QPS 与并发</h4>
+              {activeFlow ? <WorkflowRates steps={steps} /> : <OperatorRates fields={operatorRateFields} />}
+            </section>
+            <section className={styles.section}>
+              <h4 className={styles.fieldsHeading}>输入字段</h4>
+              <FieldTable fields={activeFlow ? entryFields : selectedDefinition?.inputs ?? (selectedOp?.code === "storage.copy_between" ? OPERATOR_DETAIL.inputs.map(field => ({ key: field.field, type: field.type })) : [])} />
+            </section>
+            <section className={styles.section}>
+              <h4 className={styles.fieldsHeading}>输出字段</h4>
+              <FieldTable fields={activeFlow ? activeFlow.outputs : selectedDefinition?.outputs ?? (selectedOp?.code === "storage.copy_between" ? OPERATOR_DETAIL.outputFields : [])} />
+            </section>
+          </> },
+          { key: "advanced", label: "高级配置", children: activeFlow ? <>
+            <section className={styles.section}><div className={styles.flowInfo}>
+              <div><span>服务场景</span><p>{mapStore.flowUsage[activeFlow.id] || "未记录"}</p></div>
+              <div><span>最近运行</span><p>未记录</p></div>
+              <div><span>步骤数</span><p>{graph ? steps.length + " 个" : "未保存画布"}</p></div>
+            </div></section>
+            <section className={styles.section}><h4 className={styles.smallHeading}><Workflow size={14} />处理链路</h4>
+              {steps.length ? steps.map((node, index) => <div className={styles.processItem} key={node.id}>
+                <span className={styles.processIndex}>{index + 1}</span>
+                <div><strong>{node.data?.label || node.id}</strong><div className={styles.processCode}>{node.data?.operatorId || node.data?.op || node.id}</div></div>
+              </div>) : <p className={styles.muted}>{graph ? "暂无处理步骤" : "尚无本地画布快照"}</p>}
+            </section>
+          </> : selectedOp && <>
+            <section className={styles.section}>
+              <h4>算子参数</h4>
+              {operatorAdvancedFields.length ? <Table size="small" pagination={false} rowKey="key" dataSource={operatorAdvancedFields} columns={[
+                { title: "参数", dataIndex: "key", render: (value: string) => <code>{value}</code> },
+                { title: "类型", dataIndex: "type", width: "23%" },
+                { title: "默认值", width: "28%", render: (_, field) => defaultConfigValue(field) || "—" },
+              ]} /> : selectedOp.code === "storage.copy_between" ? (["src", "dst"] as const).map(side => <div className={styles.configGroup} key={side}>
+                <strong>{side}</strong><div>{OPERATOR_DETAIL.config[side].map(field => <code key={field.key}>{field.key}</code>)}</div>
+              </div>) : <p className={styles.muted}>暂无参数记录</p>}
+            </section>
+            {(resource || selectedOp.calls30d > 0) && <section className={styles.section}>
+              <h4>资源与调用</h4>
+              <div className={styles.flowInfo}>
+                {resource && <div><span>算力资源类型</span><p>{resource}</p></div>}
+                {selectedOp.calls30d > 0 && <div><span>近 {days} 天调用量</span><p>{metric(selectedOp)} 次</p></div>}
+              </div>
+            </section>}
+            <section className={styles.section}>
+              <h4>领域与类别</h4>
+              <div className={styles.classificationTags}>{selectedOp.tags.map(tag => <span key={tag} className={styles.domainTag}>{tag}</span>)}
+                {selectedOp.category && <span className={styles.categoryTag}>{selectedOp.category}</span>}
+              </div>
+              <p>{selectedOp.category ? categoryDescriptions[selectedOp.category] : "暂无类型与领域资料"}</p>
+            </section>
+            <section className={styles.section}><div className={styles.flowPanel}><div className={styles.flowPanelHeader}><div><h4>当前参与的 Flow</h4><p>仅展示已上线的 Flow。</p></div><span>{linkedFlows.length} 条</span><Button aria-label="上一个 Flow" icon={<LeftOutlined />} disabled={linkedFlows.length < 2} onClick={() => setFlowIndex(index => (index - 1 + linkedFlows.length) % linkedFlows.length)} /><Button aria-label="下一个 Flow" icon={<RightOutlined />} disabled={linkedFlows.length < 2} onClick={() => setFlowIndex(index => index + 1)} /></div>{linkedFlow ? <div className={styles.linkedFlow}><button onClick={() => { setDetailTab("basic"); router.push("/hawk/stage-map/flows?id=" + encodeURIComponent(linkedFlow.id)); setSelectedId(linkedFlow.id); }}>{linkedFlow.name}<ExportOutlined /></button><p>{linkedFlow.description || "暂无简介"}</p><span>{linkedFlow.outputs.join(", ")}</span></div> : <div className={styles.flowEmpty}>暂无已收录的参与记录。</div>}</div></section>
+            <section className={styles.section}><h4>历史参与的 Flow</h4><p className={styles.muted}>暂无已收录的参与记录。</p></section>
+            <section className={styles.section}><h4>适合什么时候使用</h4><p>{selectedOp.usage || "未记录"}</p><h4>使用前先确认</h4><p>{selectedOp.prerequisite || "未记录"}</p></section>
+            <section className={styles.section}><h4>使用提醒</h4><p className={styles.muted}>{selectedOp.risks || "暂无使用提醒"}</p></section>
+          </> },
+        ]} />
       </> : <Empty className={styles.noSelection} description="请选择左侧条目" />}</main>
     </div>
   </div><Modal open={editOpen} width={960} title={<div className={styles.modalTitle}><span><PlusOutlined /></span>{flowMode ? "编辑工作流" : listing ? "补齐上线资料" : "编辑算子"}</div>} className={styles.editModal} onCancel={() => { setEditOpen(false); setListing(false); }} onOk={() => void saveEdit()} okText={listing ? "保存并上线" : "保存"} cancelText="取消" okButtonProps={{ icon: <SaveOutlined /> }} forceRender>
     <Form form={form} layout="vertical" preserve={false}><div className={styles.formGrid}><Form.Item name="name" label="名称" rules={[{ required: flowMode || listing, whitespace: true, message: "请输入名称" }]}><Input placeholder="请输入名称" /></Form.Item><Form.Item label="正式 ID" required><Input disabled value={code} /></Form.Item></div><Form.Item name="description" label="简介" rules={[{ required: !flowMode && listing, whitespace: true, message: "请输入简介" }]}><Input.TextArea placeholder="请输入简介" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item>
-      {!flowMode ? <><div className={styles.formGrid}><Form.Item name="tags" label="领域" rules={[{ required: listing, message: "请选择领域" }]}><Select mode="tags" options={domains.map(value => ({ value, label: value }))} /></Form.Item><Form.Item name="category" label="行为类别" rules={[{ required: listing, message: "请选择行为类别" }]}><Select options={OPERATOR_FILTERS.slice(1).map(value => ({ value, label: value }))} /></Form.Item></div><div className={styles.formGrid}><Form.Item name="unitCost" label="单次成本"><Input placeholder="例如 0.046" /></Form.Item><Form.Item name="resourceLevel" label="资源占用等级"><Select allowClear placeholder="请选择资源占用等级" options={["低", "中", "高"].map(value => ({ value, label: value }))} /></Form.Item><Form.Item name="duration" label="耗时"><Input placeholder="例如 慢速 · 8-20 秒" /></Form.Item><Form.Item name="resourceType" label="算力资源类型"><Select allowClear placeholder="请选择算力资源类型" options={["CPU", "GPU", "外部 API", "存储 IO"].map(value => ({ value, label: value }))} /></Form.Item></div><Form.Item name="pressure" label="主要压力因素"><Input placeholder="例如 并发 + QPS" /></Form.Item><Form.Item name="usage" label="适合用于"><Input.TextArea placeholder="请输入适合用于的场景" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item><Form.Item name="prerequisite" label="使用前提"><Input.TextArea placeholder="请输入使用前提" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item><Form.Item name="risks" label="风险说明 每行一条"><Input.TextArea rows={3} /></Form.Item></> : <Form.Item name="usage" label="服务场景"><Input.TextArea placeholder="请输入服务场景" rows={3} /></Form.Item>}
+      {!flowMode ? <><div className={styles.formGrid}><Form.Item name="tags" label="领域" rules={[{ required: listing, message: "请选择领域" }]}><Select mode="tags" options={domains.map(value => ({ value, label: value }))} /></Form.Item><Form.Item name="category" label="行为类别" rules={[{ required: listing, message: "请选择行为类别" }]}><Select options={OPERATOR_FILTERS.slice(1).map(value => ({ value, label: value }))} /></Form.Item></div><Form.Item name="usage" label="适合用于"><Input.TextArea placeholder="请输入适合用于的场景" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item><Form.Item name="prerequisite" label="使用前提"><Input.TextArea placeholder="请输入使用前提" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item><Form.Item name="risks" label="风险说明 每行一条"><Input.TextArea rows={3} /></Form.Item></> : <Form.Item name="usage" label="服务场景"><Input.TextArea placeholder="请输入服务场景" rows={3} /></Form.Item>}
+    </Form>
+  </Modal>
+  <WorkflowCreateDialog open={!!compose} operator={compose} onClose={() => setCompose(undefined)}
+    onCreated={id => router.push("/hawk/pipeline/editor?draft=" + encodeURIComponent(id))} />
+  <Modal title="上线工作流" open={!!listingFlow} onCancel={() => setListingFlow(undefined)}
+    onOk={() => void saveFlowListing()} okText="确认上线" cancelText="取消"
+    forceRender confirmLoading={listingSaving} cancelButtonProps={{ disabled: listingSaving }}
+    closable={!listingSaving} maskClosable={!listingSaving} keyboard={!listingSaving}>
+    <Form form={listingForm} layout="vertical">
+      <Form.Item name="name" label="能力名称" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+      <Form.Item name="description" label="简介" rules={[{ required: true, whitespace: true }]}><Input.TextArea rows={3} /></Form.Item>
+      <Form.Item name="type" label="类型" rules={[{ required: true, whitespace: true }]}><Input placeholder="例如：工作流" /></Form.Item>
+      <Form.Item name="domain" label="领域" rules={[{ required: true, whitespace: true }]}><Input placeholder="例如：视频处理" /></Form.Item>
     </Form>
   </Modal></div>;
 }

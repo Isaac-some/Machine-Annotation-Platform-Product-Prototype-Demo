@@ -138,6 +138,7 @@ function TaskPanel() {
 
 export function HawkShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname().replace(/\/$/, '') || '/';
+  const isStageMap = pathname === "/hawk/stage-map" || pathname === "/hawk/stage-map/flows";
 
   const menuItems = useMemo(() => [
     { path: "/hawk/project", name: "项目管理", icon: <UserOutlined /> },
@@ -205,9 +206,9 @@ export function HawkShell({ children }: { children: React.ReactNode }) {
         )}
         actionsRender={() => [
           <Popover key="tasks" content={<TaskPanel />} trigger="click" placement="bottomRight">
-            <a style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "rgba(0,0,0,0.65)", background: "#f5f5f5", borderRadius: 16, padding: "4px 12px", height: 32, lineHeight: "24px" }}>
+            <a style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "rgba(0,0,0,0.65)", background: "#f5f5f5", borderRadius: 16, padding: "4px 12px", height: 32, lineHeight: "24px", ...(isStageMap && { minWidth: 0, maxWidth: "100%" }) }}>
               <LineChartOutlined style={{ color: "#ff4d4f" }} />
-              <strong style={{ color: "rgba(0,0,0,0.88)", fontWeight: 600 }}>{TASKS.length} 条任务示例</strong>
+              <strong style={{ color: "rgba(0,0,0,0.88)", fontWeight: 600, ...(isStageMap && { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }) }}>{TASKS.length} 条任务示例</strong>
               <DownOutlined style={{ fontSize: 10 }} />
             </a>
           </Popover>,

@@ -9,6 +9,7 @@ export interface PipelineDraft {
   name: string;
   status: "published" | "draft";
   catalogueOnline?: boolean;
+  catalogue?: { name: string; description: string; type: string; domain: string };
   internalGroup?: boolean;
   description: string | null;
   outputs: string[];

@@ -424,3 +424,7 @@
 .p2-map-action:hover{background:#e9f2fb;border-radius:4px}
 .p2-field-source{display:block;margin-top:4px;color:#5d6e81;overflow-wrap:anywhere;font-size:11px}
 .p2-field-source.p2-error{color:#b43f4e}
+
+.p2-basic-library-list > button[draggable=true] { cursor: grab; }
+.p2-basic-library-list > button[draggable=true]:active { cursor: grabbing; }
+.p2-basic-library-list .p2-basic-library-actions { display: flex; flex: none; align-items: center; gap: 3px; }

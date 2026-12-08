@@ -2,16 +2,18 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { Alert, Button, Card, Col, Descriptions, Divider, Form, Input, message, Modal, Popover, Radio, Row, Select, Space, Steps, Switch, Table, Tag, Typography, Upload } from "antd";
-import { CrownOutlined, InboxOutlined, ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import { CrownOutlined, InboxOutlined, ReloadOutlined, SafetyCertificateOutlined, StarFilled } from "@ant-design/icons";
 import { DEMO_WORKFLOW } from "@/lib/operator-publication";
-import { publishedFlowId } from "../data/mock-pipelines";
 import { declaredWorkflowInputs } from "../data/workflow-input-fields";
 import { DEMO_DEFAULT_WORKFLOW, DEMO_WORKFLOW_GRAPHS } from '../data/batch-experience-demos';
 import type { BatchRow } from "../data/mock-batches";
-import { MATERIAL_OPTIONS, UPLOAD_MODES, WORKFLOW_OPTIONS } from "../data/mock-batches";
+import { MATERIAL_OPTIONS, UPLOAD_MODES } from "../data/mock-batches";
 import type { ProjectRow } from "../data/mock-projects";
 import { CURRENT_USER, HEROES } from "../data/names";
-import { readWorkspace, writeWorkspace } from "../data/local-workspace";
+import { readWorkspace, useWorkspace, writeWorkspace } from "../data/local-workspace";
+import { batchWorkflowOptions, sortByWorkflowFavorites, workflowVersionLabel } from "../data/batch-workflow-options";
+import { setWorkflowFavorite, useWorkflowFavorites } from "../data/workflow-favorites";
+import { useDemoAccount } from "../message-center";
 import './project-dialogs.css';
 const now = () => new Date().toLocaleString("sv-SE", { hour12: false });
 const numberValue = (value: string) => Number(value.replace(/[^0-9.-]/g, "")) || 0;
@@ -42,23 +44,23 @@ function CsvInput({ value, onChange }: { value?: string; onChange?: (value: stri
 
 export function BatchCreateDialog({ open, projectId, source, onClose, onCreated, demo = false, existingFlowDemo = false }: { demo?: boolean; existingFlowDemo?: boolean; open: boolean; projectId: number; source?: BatchRow; onClose: () => void; onCreated: (batch: BatchRow) => void }) {
   const [form] = Form.useForm(); const [msg, holder] = message.useMessage(); const [dictionary, setDictionary] = useState(false);
+  const workspace = useWorkspace();
+  const account = useDemoAccount();
+  const favorites = useWorkflowFavorites(account);
+  const [removeFavorite, setRemoveFavorite] = useState<{ account: typeof account; id: string; label: string }>();
   const demoDefaults = existingFlowDemo && !source;
   const mode = Form.useWatch("uploadMode", form) ?? (demoDefaults ? "导入圈选 ID" : "上传 CSV"); const inheritInput = Form.useWatch("inheritInput", form);
-  const batches = readWorkspace().batches.filter(row => row.projectId === projectId);
-  const published = readWorkspace().groups.flatMap(group => group.drafts.filter(flow => flow.status === "published" && !flow.internalGroup));
-  const demoFlow = demoDefaults ? published.find(flow => flow.id === DEMO_WORKFLOW) : undefined;
-  const defaultWorkflow = source?.workflowVersionId ?? source?.workflow ?? (demoFlow ? publishedFlowId(demoFlow) : undefined) ?? (demo ? DEMO_DEFAULT_WORKFLOW : undefined);
+  const batches = workspace.batches.filter(row => row.projectId === projectId);
+  const workflowOptions = batchWorkflowOptions(workspace.groups, demo ? Object.keys(DEMO_WORKFLOW_GRAPHS) : []);
+  const demoFlow = demoDefaults ? workflowOptions.find(option => option.flow?.id === DEMO_WORKFLOW) : undefined;
+  const defaultWorkflow = source?.workflowVersionId ?? source?.workflow ?? demoFlow?.value ?? (demo ? DEMO_DEFAULT_WORKFLOW : undefined);
   const chosenWorkflow: string | undefined = Form.useWatch("workflow", form) ?? defaultWorkflow;
-  const general = published.filter(flow => flow.catalogueOnline !== false).map(flow => flow.name);
-  const temporary = published.filter(flow => flow.catalogueOnline === false).map(flow => flow.name).filter(name => !general.includes(name));
-  const workflows = Array.from(new Set([...(demo ? Object.keys(DEMO_WORKFLOW_GRAPHS) : []), ...WORKFLOW_OPTIONS, ...general, ...temporary]));
-  const localOptions = published.filter(flow => flow.graphKey).map(flow => ({ value: publishedFlowId(flow), label: flow.name }));
-  const workflowOptions = [
-    ...workflows.filter(name => !localOptions.some(option => option.value === name || option.label === name)).map(name => ({ value: name, label: name })),
-    ...localOptions,
-  ];
-  const selectedFlow = published.find(flow => publishedFlowId(flow) === chosenWorkflow) ??
-    published.find(flow => flow.name === chosenWorkflow);
+  const selectedFlow = workflowOptions.find(option => option.value === chosenWorkflow)?.flow;
+  const sortedWorkflowOptions = sortByWorkflowFavorites(workflowOptions, favorites, option => option.value)
+    .map(option => {
+      const revision = option.flow && workflowVersionLabel(option.value);
+      return { value: option.value, label: revision ? option.label + " " + revision : option.label };
+    });
   const inputFields = (() => {
     if (demo && chosenWorkflow && Object.hasOwn(DEMO_WORKFLOW_GRAPHS, chosenWorkflow)) {
       return declaredWorkflowInputs(DEMO_WORKFLOW_GRAPHS[chosenWorkflow as keyof typeof DEMO_WORKFLOW_GRAPHS]);
@@ -71,21 +73,49 @@ export function BatchCreateDialog({ open, projectId, source, onClose, onCreated,
   })();
   return <><Modal title={source ? "克隆批次" : "创建批次"} className="hawk-batch-dialog" open={open} width={720} onCancel={onClose} okText={source ? "克隆批次" : "创建批次"} cancelText="取 消" destroyOnHidden afterOpenChange={visible => {
     if (visible && demoDefaults && demoFlow) form.setFieldsValue({
-      name: "文本规范化 · 下线后新批次", workflow: publishedFlowId(demoFlow),
+      name: "文本规范化 · 下线后新批次", workflow: demoFlow.value,
       material: "其他", uploadMode: "导入圈选 ID", cid: "demo-1208-text",
     });
   }} onOk={async () => {
     let values; try { values = await form.validateFields(); } catch { return; }
     const resource = source && values.inheritInput ? source.inputResource : values.uploadMode === "继承批次结果" ? "BATCH://" + values.inheritBatch : values.uploadMode === "导入圈选 ID" ? "CID://" + String(values.cid).replace(/^CID:\/\//i, "") : values.uploadMode === "填写主键生成 CSV" ? "local://rowkeys-" + Date.now() + ".csv" : values.resource;
     const workspace = readWorkspace(); const timestamp = now();
-    const workflow = workspace.groups.flatMap(group => group.drafts).find(flow => flow.status === 'published' && publishedFlowId(flow) === values.workflow);
-    const batch: BatchRow = { id: Math.max(5899, ...workspace.batches.map(row => row.id)) + 1, projectId, name: values.name.trim(), workflow: source?.workflow ?? workflow?.name ?? values.workflow, workflowVersionId: source?.workflowVersionId ?? (workflow && publishedFlowId(workflow)), material: values.material, notice: "飞书加急", inputResource: resource, status: "初始化", total: -1, success: -1, failed: -1, filtered: -1, progress: -1, cost: "-", createdAt: timestamp, updatedAt: timestamp, nodes: (source?.nodes ?? []).map(node => ({ ...node, status: "待处理", cost: "¥ -" })) };
+    const workflow = batchWorkflowOptions(workspace.groups, demo ? Object.keys(DEMO_WORKFLOW_GRAPHS) : [])
+      .find(option => option.value === values.workflow);
+    if (!source && !workflow) {
+      form.setFields([{ name: "workflow", errors: ["该版本目前不可用，请重新选择"] }]);
+      return;
+    }
+    const batch: BatchRow = { id: Math.max(5899, ...workspace.batches.map(row => row.id)) + 1, projectId, name: values.name.trim(), workflow: source?.workflow ?? workflow?.label ?? values.workflow, workflowVersionId: source ? source.workflowVersionId : workflowVersionLabel(workflow?.value ?? "") ? workflow?.value : undefined, material: values.material, notice: "飞书加急", inputResource: resource, status: "初始化", total: -1, success: -1, failed: -1, filtered: -1, progress: -1, cost: "-", createdAt: timestamp, updatedAt: timestamp, nodes: (source?.nodes ?? []).map(node => ({ ...node, status: "待处理", cost: "¥ -" })) };
     try { if (values.uploadMode === "填写主键生成 CSV" && !values.inheritInput) { const inputs = JSON.parse(localStorage.getItem("annotation-demo.local-batch-inputs.v1") ?? "{}"); localStorage.setItem("annotation-demo.local-batch-inputs.v1", JSON.stringify({ ...inputs, [batch.id]: { rowkeys: values.rowkeys, createdAt: timestamp } })); } if (!await writeWorkspace({ ...workspace, batches: [batch, ...workspace.batches] })) throw new Error("写入失败"); onCreated(batch); onClose(); msg.success((source ? "克隆" : "创建") + "批次已保存到本机，尚未执行"); } catch { msg.error("本机存储失败，表单已保留，请重试"); }
-  }}>{holder}<Form form={form} name="hawk-batch-editor" layout="vertical" preserve={false} clearOnDestroy initialValues={{ name: source ? source.name + "_副本" : demoDefaults ? "文本规范化 · 下线后新批次" : "", workflow: defaultWorkflow, material: source?.material ?? (demoDefaults ? "其他" : undefined), uploadMode: demoDefaults ? "导入圈选 ID" : "上传 CSV", cid: demoDefaults ? "demo-1208-text" : undefined, inheritInput: false }}>{source && <Form.Item label="来源批次" required><Select disabled value={source.name} options={[{ value: source.name }]} /></Form.Item>}<Form.Item name="name" label={source ? "新批次名称" : "批次名称"} rules={[{ required: true, whitespace: true, message: "请输入批次名称" }]}><Input placeholder="请输入" allowClear /></Form.Item>{!source && <Form.Item name="workflow" className="hawk-batch-workflow" label={<span className="hawk-batch-workflow-label"><span>工作流</span><Button type="link" style={{ height: 22, padding: 0 }} onClick={() => setDictionary(true)}>工作流字典 ›</Button></span>} rules={[{ required: true, message: "请选择工作流" }]}><Select showSearch optionFilterProp="label" placeholder="请选择工作流" options={workflowOptions} /></Form.Item>}{!source && chosenWorkflow && <div className="hawk-batch-input-fields" aria-live="polite">
+  }}>{holder}<Form form={form} name="hawk-batch-editor" layout="vertical" preserve={false} clearOnDestroy initialValues={{ name: source ? source.name + "_副本" : demoDefaults ? "文本规范化 · 下线后新批次" : "", workflow: defaultWorkflow, material: source?.material ?? (demoDefaults ? "其他" : undefined), uploadMode: demoDefaults ? "导入圈选 ID" : "上传 CSV", cid: demoDefaults ? "demo-1208-text" : undefined, inheritInput: false }}>{source && <Form.Item label="来源批次" required><Select disabled value={source.name} options={[{ value: source.name }]} /></Form.Item>}<Form.Item name="name" label={source ? "新批次名称" : "批次名称"} rules={[{ required: true, whitespace: true, message: "请输入批次名称" }]}><Input placeholder="请输入" allowClear /></Form.Item>{!source && <Form.Item name="workflow" className="hawk-batch-workflow" label={<span className="hawk-batch-workflow-label"><span>工作流</span><Button type="link" style={{ height: 22, padding: 0 }} onClick={() => setDictionary(true)}>工作流字典 ›</Button></span>} rules={[{ required: true, message: "请选择工作流" }]}><Select showSearch virtual={false} placeholder="请选择工作流" options={sortedWorkflowOptions}
+    filterOption={(input, option) => !!option && (option.label + " " + option.value).toLowerCase().includes(input.toLowerCase().trim())}
+    optionRender={option => {
+      const id = String(option.value);
+      return <div className="hawk-batch-workflow-option">
+        <span>{option.label}</span>
+        {favorites.includes(id) && <Button size="small" type="text" className="hawk-batch-workflow-favorite"
+          icon={<StarFilled />} aria-label={"取消收藏 " + option.label}
+          onMouseDown={event => event.preventDefault()}
+          onKeyDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); setRemoveFavorite({ account, id, label: String(option.label) }); }} />}
+      </div>;
+    }} /></Form.Item>}{!source && chosenWorkflow && <div className="hawk-batch-input-fields" aria-live="polite">
     <strong>工作流输入字段</strong>
     {inputFields?.length ? <Space wrap size={4}>{inputFields.map(field => <Tag key={field}>{field}</Tag>)}</Space> :
       <span>{inputFields ? '此工作流未声明输入字段' : '暂无可读取的输入字段声明'}</span>}
-  </div>}<Form.Item name="material" label="素材类型" rules={[{ required: true, message: "请选择素材类型" }]}><Radio.Group options={MATERIAL_OPTIONS.map(value => ({ value, label: value }))} /></Form.Item>{source && <Form.Item name="inheritInput" label="使用来源批次输入" valuePropName="checked"><Switch /></Form.Item>}{!inheritInput && <><Form.Item name="uploadMode" label="选择文件上传方式" rules={[{ required: true }]}><Radio.Group optionType="button" options={(source ? ["上传 CSV", "填写主键生成 CSV", "导入圈选 ID", "继承批次结果"] : UPLOAD_MODES).map(value => ({ value, label: value }))} /></Form.Item>{mode === "上传 CSV" && <Form.Item name="resource" label="CSV 的 TOS 路径" rules={[{ required: true, message: "请上传 CSV 或填写路径" }, { pattern: /\.csv$/i, message: "路径须以.csv结尾" }]}><CsvInput /></Form.Item>}{mode === "导入圈选 ID" && <Form.Item name="cid" label="圈选 ID" rules={[{ required: true, whitespace: true, message: "请输入圈选 ID" }]}><Input placeholder="请输入圈选 ID" /></Form.Item>}{mode === "继承批次结果" && <Form.Item name="inheritBatch" label="继承批次" rules={[{ required: true, message: "请选择已完成或已导出的批次" }]}><Select showSearch placeholder="请选择批次" options={batches.map(row => ({ value: row.id, label: row.id + " · " + row.name + "（" + row.status + "）", disabled: !["已完成", "已导出"].includes(row.status) }))} /></Form.Item>}{mode === "填写主键生成 CSV" && <Form.Item name="rowkeys" label="主键（每行一个）" rules={[{ required: true, whitespace: true, message: "请填写主键" }]}><Input.TextArea rows={5} placeholder="请输入主键，每行一个" /></Form.Item>}</>}</Form></Modal><Modal title="工作流字典" open={dictionary} onCancel={() => setDictionary(false)} footer={<Button onClick={() => setDictionary(false)}>关闭</Button>}><Table rowKey="name" pagination={{ pageSize: 5 }} dataSource={workflows.map(name => ({ name }))} columns={[{ title: "工作流", dataIndex: "name" }]} /></Modal></>;
+  </div>}<Form.Item name="material" label="素材类型" rules={[{ required: true, message: "请选择素材类型" }]}><Radio.Group options={MATERIAL_OPTIONS.map(value => ({ value, label: value }))} /></Form.Item>{source && <Form.Item name="inheritInput" label="使用来源批次输入" valuePropName="checked"><Switch /></Form.Item>}{!inheritInput && <><Form.Item name="uploadMode" label="选择文件上传方式" rules={[{ required: true }]}><Radio.Group optionType="button" options={(source ? ["上传 CSV", "填写主键生成 CSV", "导入圈选 ID", "继承批次结果"] : UPLOAD_MODES).map(value => ({ value, label: value }))} /></Form.Item>{mode === "上传 CSV" && <Form.Item name="resource" label="CSV 的 TOS 路径" rules={[{ required: true, message: "请上传 CSV 或填写路径" }, { pattern: /\.csv$/i, message: "路径须以.csv结尾" }]}><CsvInput /></Form.Item>}{mode === "导入圈选 ID" && <Form.Item name="cid" label="圈选 ID" rules={[{ required: true, whitespace: true, message: "请输入圈选 ID" }]}><Input placeholder="请输入圈选 ID" /></Form.Item>}{mode === "继承批次结果" && <Form.Item name="inheritBatch" label="继承批次" rules={[{ required: true, message: "请选择已完成或已导出的批次" }]}><Select showSearch placeholder="请选择批次" options={batches.map(row => ({ value: row.id, label: row.id + " · " + row.name + "（" + row.status + "）", disabled: !["已完成", "已导出"].includes(row.status) }))} /></Form.Item>}{mode === "填写主键生成 CSV" && <Form.Item name="rowkeys" label="主键（每行一个）" rules={[{ required: true, whitespace: true, message: "请填写主键" }]}><Input.TextArea rows={5} placeholder="请输入主键，每行一个" /></Form.Item>}</>}</Form></Modal>
+  <Modal title="工作流字典" open={dictionary} onCancel={() => setDictionary(false)} footer={<Button onClick={() => setDictionary(false)}>关闭</Button>}>
+    <Table rowKey="value" pagination={{ pageSize: 5 }} dataSource={sortedWorkflowOptions} columns={[{ title: "工作流", dataIndex: "label" }]} />
+  </Modal>
+  <Modal title="取消收藏工作流？" open={!!removeFavorite} okText="取消收藏" cancelText="保留收藏"
+    onCancel={() => setRemoveFavorite(undefined)} onOk={() => {
+      if (!removeFavorite) return;
+      try { setWorkflowFavorite(removeFavorite.account, removeFavorite.id, false); setRemoveFavorite(undefined); }
+      catch { msg.error("收藏状态保存失败，请重试"); }
+    }}>
+    {removeFavorite?.label} 将恢复到工作流列表的原有顺序。
+  </Modal></>;
 }
 
 interface ResourceRecord { id: string; projectId: number; material: string; method: string; source: string; resource: string; ai: boolean; owner: string; createdAt: string; status: string; }

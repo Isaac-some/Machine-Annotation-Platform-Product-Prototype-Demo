@@ -3,3 +3,7 @@
 .hawk-batch-workflow-label>.ant-btn{position:static;flex:none}
 
 .hawk-batch-input-fields { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: -12px 0 20px; color: #475569; background: #f6faff; border: 1px solid #e4eefc; border-radius: 6px; }
+
+.hawk-batch-workflow-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.hawk-batch-workflow-option > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hawk-batch-workflow-option .hawk-batch-workflow-favorite { color: #a86204; flex: none; }

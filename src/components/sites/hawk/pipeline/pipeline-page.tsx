@@ -11,7 +11,6 @@ import {
   Alert, Button,
   Collapse,
   Empty,
-  Form,
   Input,
   message,
   Modal,
@@ -28,23 +27,21 @@ import { groupProjectId } from '../data/workspace-projects';
 import { canViewProject } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
 
-import { publishedGraphKey, workflowListingIssue } from '../data/workflow-publications';
+import { publishedGraphKey } from '../data/workflow-publications';
+import { WorkflowCreateDialog } from './workflow-create-dialog';
 import { prepareOperatorDemo, OPERATOR_DEMO_PROJECT, OPERATOR_COPY_SOURCE } from '../data/operator-policy-demos';
 import { beijingTime } from '../data/delivery';
 
-function DraftCard({ draft, onDeleted, onEditDesc, onListed, onCopy }: {
+function DraftCard({ draft, onDeleted, onEditDesc, onCopy }: {
   draft: PipelineDraft;
   onDeleted: (id: string) => void;
   onEditDesc: (id: string, description: string) => void;
-  onListed: (id: string, catalogue: { name: string; description: string; type: string; domain: string }) => Promise<boolean>;
   onCopy: (id: string) => Promise<void>;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [copying, setCopying] = useState(false);
   const [description, setDescription] = useState("");
-  const [listingOpen, setListingOpen] = useState(false);
-  const [listingForm] = Form.useForm();
   const editFinished = useRef(false);
   const [modal, modalContext] = Modal.useModal();
   const finishEdit = (cancel = false) => {
@@ -62,7 +59,6 @@ function DraftCard({ draft, onDeleted, onEditDesc, onListed, onCopy }: {
           <Tag color={draft.status === "published" ? "green" : "default"}>{draft.status === "published" ? "已发布" : "草稿"}</Tag>
         </div>
         <Space size={8} className="hawk-pipeline-card-actions">
-          {draft.status === "published" && !draft.internalGroup && draft.catalogueOnline === false && <Button size="small" onClick={() => { listingForm.setFieldsValue({ name: draft.name, description: draft.description ?? "" }); setListingOpen(true); }}>正式上架</Button>}
           {draft.status === "published" ? <Button type="primary" size="small" loading={copying} onClick={async () => {
             setCopying(true); try { await onCopy(draft.id); } finally { setCopying(false); }
           }}>复制为新工作流</Button> :
@@ -94,14 +90,6 @@ function DraftCard({ draft, onDeleted, onEditDesc, onListed, onCopy }: {
         <span className="hawk-pipeline-output-label">输出</span>
         <span className="hawk-pipeline-output-values" title={draft.outputs.join(" · ")}>{draft.outputs.join(" · ") || "-"}</span>
       </div></div>
-      <Modal title="正式上架通用能力" open={listingOpen} okText="确认上架" cancelText="取消" onCancel={() => setListingOpen(false)} onOk={() => listingForm.submit()}>
-        <Form form={listingForm} layout="vertical" onFinish={async values => { if (await onListed(draft.id, values)) setListingOpen(false); }}>
-          <Form.Item name="name" label="能力名称" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
-          <Form.Item name="description" label="简介" rules={[{ required: true, whitespace: true }]}><Input.TextArea rows={3} /></Form.Item>
-          <Form.Item name="type" label="类型" rules={[{ required: true, whitespace: true }]}><Input placeholder="例如：工作流" /></Form.Item>
-          <Form.Item name="domain" label="领域" rules={[{ required: true, whitespace: true }]}><Input placeholder="例如：视频处理" /></Form.Item>
-        </Form>
-      </Modal>
     </div>
   );
 }
@@ -135,7 +123,6 @@ export function PipelinePage() {
   });
   const executors = workspace.executors.filter(executor => executor.projectId === undefined || projects.some(project => project.id === executor.projectId));
   const [msg, contextHolder] = message.useMessage();
-  const [form] = Form.useForm();
 
 
   useEffect(() => {
@@ -178,17 +165,6 @@ export function PipelinePage() {
     msg.success("描述已更新");
   };
 
-  const listFlow = async (id: string, catalogue: { name: string; description: string; type: string; domain: string }) => {
-    const current = readWorkspace();
-    const flow = current.groups.flatMap(group => group.drafts).find(item => item.id === id);
-    if (!flow || flow.status !== 'published' || flow.internalGroup) return false;
-    const issue = workflowListingIssue(flow);
-    if (issue) { msg.error(issue); return false; }
-    const saved = await writeWorkspace({ ...current, groups: current.groups.map(group => ({ ...group, drafts: group.drafts.map(draft => draft.id === id ? { ...draft, catalogueOnline: true, catalogue } : draft) })) });
-    if (saved) msg.success("已正式上架到通用能力目录");
-    else msg.error("上架未保存，请重试");
-    return saved;
-  };
   const copyFlow = async (id: string) => {
     const current = readWorkspace();
     const group = current.groups.find(item => item.drafts.some(flow => flow.id === id && flow.status === 'published'));
@@ -252,7 +228,7 @@ export function PipelinePage() {
           children: (
             <div className="hawk-pipeline-card-list">
               {g.drafts.map((d) => (
-                <DraftCard key={d.id} draft={d} onDeleted={(id) => writeWorkspace({ ...workspace, groups: baseGroups.map(group => ({ ...group, drafts: group.drafts.filter(draft => draft.id !== id) })) })} onEditDesc={editDesc} onListed={listFlow} onCopy={copyFlow} />
+                <DraftCard key={d.id} draft={d} onDeleted={(id) => writeWorkspace({ ...workspace, groups: baseGroups.map(group => ({ ...group, drafts: group.drafts.filter(draft => draft.id !== id) })) })} onEditDesc={editDesc} onCopy={copyFlow} />
               ))}
             </div>
           ),
@@ -279,48 +255,8 @@ export function PipelinePage() {
         </div>
       )}
 
-      <Modal
-        title="新建 Pipeline"
-        open={modalOpen}
-        width={600}
-        okText="创建 Pipeline"
-        cancelText="取 消"
-        onCancel={() => setModalOpen(false)}
-        onOk={() => {
-          form.validateFields().then((values) => {
-            const project = projects.find(project => project.id === values.project);
-            if (!project) { form.setFields([{ name: 'project', errors: ['请选择有效项目'] }]); return; }
-            const created: PipelineDraft = { id: 'new-' + Date.now(), name: values.title, status: 'draft', description: values.intro || null, outputs: [] };
-            const exists = baseGroups.some(group => groupProjectId(workspace, group) === project.id);
-            writeWorkspace({ ...workspace, groups: exists ? baseGroups.map(group => groupProjectId(workspace, group) === project.id ? { ...group, projectId: project.id, drafts: [created, ...group.drafts] } : group) : [{ project: project.name, projectId: project.id, drafts: [created] }, ...baseGroups] });
-            localStorage.setItem('annotation-demo.graph.' + created.id, JSON.stringify({ revision: 1, nodes: [
-              { id: 'start', type: 'phase2', position: { x: 60, y: 180 }, data: { operatorId: 'control.start', label: '开始', kind: 'control', config: { 工作流输入字段: '[]' }, mappings: {}, validationCount: 0 } },
-              { id: 'end', type: 'phase2', position: { x: 410, y: 180 }, data: { operatorId: 'control.result', label: '结束', kind: 'result', config: {}, mappings: {}, validationCount: 0 } }
-            ], edges: [{ id: 'start-end', source: 'start', target: 'end', type: 'phase2' }] }));
-            form.resetFields();
-            setModalOpen(false);
-            msg.success("Pipeline 已创建并保存到本机");
-          });
-        }}
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item name="project" label="创建到（项目）" rules={[{ required: true, message: "请选择所属项目" }]}>
-            <Select
-              showSearch
-              allowClear
-              optionFilterProp="label"
-              placeholder="请选择所属项目"
-              options={projects.map(project => ({ value: project.id, label: project.name }))}
-            />
-          </Form.Item>
-          <Form.Item name="title" label="标题" rules={[{ required: true, message: "请输入标题" }]}>
-            <Input placeholder="请输入 Pipeline 标题" />
-          </Form.Item>
-          <Form.Item name="intro" label="编排内容简介">
-            <Input.TextArea rows={4} maxLength={500} showCount placeholder="请输入编排内容简介（选填）" />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <WorkflowCreateDialog open={modalOpen} onClose={() => setModalOpen(false)}
+        onCreated={() => msg.success("Pipeline 已创建并保存到本机")} />
 
       <style jsx global>{`
         .hawk-pipeline-page { padding: 20px; background: #fff; min-height: calc(100vh - 56px); }

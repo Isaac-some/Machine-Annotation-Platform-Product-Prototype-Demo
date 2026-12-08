@@ -22,6 +22,8 @@ export interface ConfigField {
   constraints?: string;
 }
 
+export const isRateField = (key: string) => /qps|并发|concurrency/i.test(key);
+
 export interface ConditionRule {
   id: string;
   label: string;

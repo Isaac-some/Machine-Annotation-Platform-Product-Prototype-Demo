@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  createNode, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules,
+  createNode, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules, isRateField,
   type FieldDirection, type FieldMapping, type FieldRow, type OperatorField,
   type WorkflowNodeData, type WorkflowConfigValue,
 } from "@/app/lib/workflow";
@@ -92,7 +92,6 @@ const modelNames: Record<string, string> = {
   "demo.ai-platform.qwen_tmp1": "Qwen", "demo.ai-platform.seedream.img2img": "Seedream",
 };
 const runtimeDefaults = { 超时时间: 600, 阶段并发: 128 };
-const isRateField = (key: string) => /qps|并发|concurrency/i.test(key);
 const isFieldList = (key: string) => /^(输入字段|输出字段|工作流输入字段)$/.test(key);
 const defaultOutputShape: OutputShapeField[] = [
   { key: "title", type: "String", required: true, description: "视频标题" },
