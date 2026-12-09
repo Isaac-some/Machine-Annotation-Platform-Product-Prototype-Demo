@@ -8,11 +8,11 @@
 .modeSwitch button, .metricSwitch button { border: 0; color: #475569; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 7px; white-space: nowrap; }
 .modeSwitch button { width: 85px; height: 32px; font-size: 14px; font-weight: 500; }
 .modeSwitch .activeMode, .metricSwitch .activeMetric { background: #fff; box-shadow: 0 2px 6px #0000000d; color: #000; }
-.layout { display: grid; grid-template-columns: clamp(400px, 44%, 680px) minmax(0, 1fr); height: calc(100% - 68px); overflow: hidden; }
+.layout { display: grid; grid-template-columns: clamp(340px, 34%, 480px) minmax(0, 1fr); height: calc(100% - 68px); overflow: hidden; }
 .sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid #e5e7eb; overflow: hidden; container: stage-map-list / inline-size; }
 .filters { padding: 16px 16px 0; border-bottom: 1px solid #e5e7eb; }
 .search { padding-bottom: 12px; }
-.domains { display: flex; gap: 4px; padding-bottom: 10px; overflow-x: auto; scrollbar-width: none; }
+.domains { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 10px; }
 .domains button { flex-shrink: 0; height: 32px; padding: 0 8px; display: flex; gap: 4px; align-items: center; border: 1px solid #e2e6ed; background: #f3f4f6; color: #475569; border-radius: 8px; cursor: pointer; font-size: 12px; }
 .domains button:hover { border-color: #b5cdfb; }
 .domains .activeDomain { background: #0f5fff; border-color: #0f5fff; color: #fff; }
@@ -27,12 +27,12 @@
 .listItem {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr);
-  align-items: start;
+  align-items: center;
   gap: 12px;
   width: 100%;
   padding: 12px;
   margin-bottom: 4px;
-  min-height: 72px;
+  min-height: 86px;
   text-align: left;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -45,10 +45,10 @@
 .listItem.selectedItem { background: #eaf4ff; border-color: #dbe9f9; }
 .itemIcon { width: 32px; height: 32px; background: #f1f5f9; color: #52647b; border-radius: 8px; display: grid; place-items: center; }
 .selectedItem .itemIcon { background: #dceafb; color: #315d98; }
-.itemBody { min-width: 0; display: grid; gap: 5px; }
+.itemBody { min-width: 0; display: grid; gap: 11px; }
 .itemHeader { min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; }
 .itemTitle { display: flex; min-width: 0; align-items: center; gap: 6px; }
-.itemTitle strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 600; }
+.itemTitle strong { min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 20px; font-weight: 600; }
 .online, .offline { display: inline-block; flex-shrink: 0; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 5px; border: 1px solid #c6ebdf; background: #effaf5; color: #04765e; white-space: nowrap; font-weight: 400; }
 .offline { border-color: #d9dfe7; background: #f7f8fa; color: #57677e; }
 .categoryTag { display: inline-block; font-size: 10px; line-height: 26px; padding: 0 8px; border: 1px solid #50ddf5; background: #ecfcff; color: #0594ae; border-radius: 999px; white-space: nowrap; font-weight: 600; }
@@ -76,6 +76,7 @@
 .detailDescription { max-width: 72ch; font-size: 14px; line-height: 22px; color: #475569; margin: 8px 0 0; overflow-wrap: anywhere; }
 .actionBar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .actionBar:empty { display: none; }
+.composeNote { margin: 10px 0 0; color: #53647b; font-size: 13px; line-height: 20px; }
 .detailTabs > :global(.ant-tabs-nav) {
   position: sticky;
   top: 0;
@@ -138,7 +139,6 @@
 @container stage-map-list (max-width: 380px) {
   .itemHeader { flex-wrap: wrap; gap: 3px 8px; }
   .itemTitle { flex-wrap: wrap; }
-  .itemTitle strong { white-space: normal; overflow-wrap: anywhere; }
   .search :global(input) { font-size: 16px; }
 }
 @container stage-map (max-width: 819px) {
@@ -150,16 +150,19 @@
   .detailTabs > :global(.ant-tabs-nav) { top: 56px; }
   .section :global(.ant-table-wrapper) { overflow-x: auto; }
 }
+@container stage-map (max-width: 440px) {
+  .heading { gap: 8px; }
+  .heading h2 { font-size: 16px; }
+  .mapIcon { width: 32px; height: 32px; }
+  .modeSwitch button { width: auto; padding-inline: 8px; font-size: 13px; }
+  .detailOverview, .section, .detailTabs > :global(.ant-tabs-nav) { padding-inline: 16px; }
+}
 @media (hover: none) {
   .descriptionTooltip { display: none; }
 }
 @media (max-width: 600px) {
   .page { padding: 12px; padding-bottom: 72px; }
-  .heading { gap: 8px; }
-  .mapIcon { width: 30px; height: 30px; }
   .mapIcon svg { width: 18px; height: 18px; }
-  .modeSwitch button { width: auto; padding: 0 8px; }
-  .detailOverview, .section, .detailTabs > :global(.ant-tabs-nav) { padding-inline: 16px; }
   .detailIcon { width: 36px; height: 36px; }
   .filters { padding-inline: 12px; }
   .filterMeta { column-gap: 6px; }

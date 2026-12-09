@@ -1,18 +1,31 @@
-.hawk-message-center { width: min(376px, calc(100vw - 64px)); }
-.hawk-message-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.hawk-message-center { width: min(420px, calc(100vw - 64px)); }
+.hawk-message-title { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 10px; }
 .hawk-message-title strong { font-size: 15px; }
+.hawk-message-title > div { display: flex; align-items: center; gap: 4px; }
 .hawk-message-title span, .hawk-message-meta, .hawk-message-detail { color: #526075; font-size: 12px; }
-.hawk-message-list { margin-top: 8px; max-height: min(420px, 60dvh); overflow-y: auto; }
-.hawk-message-list article + article { border-top: 1px solid #edf0f4; }
-.hawk-message-row { display: grid; gap: 6px; border: 0; border-radius: 4px; width: 100%; padding: 10px 8px; background: transparent; text-align: left; cursor: pointer; color: #182235; }
-.hawk-message-row:hover, .hawk-message-row:focus-visible { background: #f3f7ff; }
-.hawk-message-meta, .hawk-message-subject { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
-.hawk-message-meta .ant-tag { margin: 0; flex-shrink: 0; }
+.hawk-message-title .ant-btn-link:not(:disabled) span { color: inherit; }
+.hawk-message-list { margin-top: 8px; max-height: min(460px, 60dvh, calc(100dvh - 166px)); overflow-y: auto; overscroll-behavior: contain; }
+.hawk-message-date { margin: 0; padding: 6px 10px; background: #f4f7fb; color: #46566e; font-size: 12px; font-weight: 600; }
+.hawk-message-card { position: relative; border-bottom: 1px solid #edf0f4; }
+.hawk-message-card:hover, .hawk-message-card:focus-within { background: #f3f7ff; }
+.hawk-message-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(3, 20px); gap: 4px; width: 100%; padding: 10px; text-align: left; color: #182235; text-decoration: none; }
+.hawk-message-row:hover { color: #182235; }
+.hawk-message-row:focus-visible { outline: 2px solid #1677ff; outline-offset: -2px; }
+.hawk-message-meta, .hawk-message-subject { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.hawk-message-subject { padding-inline-end: 29px; }
+.hawk-message-indicator { flex: 0 0 10px; }
+.hawk-message-subject strong, .hawk-message-meta span, .hawk-message-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hawk-message-meta time, .hawk-message-subject > .anticon { margin-inline-start: auto; flex-shrink: 0; }
 .hawk-message-subject > .anticon { font-size: 11px; color: #526075; }
-.hawk-message-detail { margin: -4px 8px 10px; overflow-wrap: anywhere; }
-.hawk-message-detail:empty { display: none; }
+.hawk-message-detail { line-height: 20px; }
+.hawk-message-detail .ant-tag { vertical-align: 1px; line-height: 16px; }
+.hawk-message-menu.ant-btn { position: absolute; inset: 8px 6px auto auto; color: #526075; }
 .hawk-message-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.hawk-notice-detail { max-width: 760px; margin: 24px auto; padding: 24px; overflow-wrap: anywhere; }
+.hawk-notice-detail-meta { color: #526075; }
+.hawk-notice-detail-body { white-space: pre-wrap; }
+.hawk-notice-detail-links { display: flex; flex-wrap: wrap; gap: 12px; }
 
 @media (max-width: 600px) {
   .hawk-message-popover.ant-popover {
@@ -22,4 +35,5 @@
   }
   .hawk-message-popover .ant-popover-arrow { display: none; }
   .hawk-message-center { width: 100%; }
+  .hawk-notice-detail { margin: 0; padding: 16px; }
 }

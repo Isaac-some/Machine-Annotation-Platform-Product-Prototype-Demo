@@ -22,18 +22,63 @@ export function canViewProject(account: AccountId, project: ProjectRow | undefin
     project.researchOwners?.some(owner => owner === name) === true || project.participants.some(person => person === name);
 }
 
+type NoticeLink = { label: string; href: string };
 type NoticeTarget =
-  | { scope: 'platform' }
+  | { scope: 'platform'; links?: NoticeLink[] }
   | { scope: 'project'; projectId: number }
-  | { scope: 'batch'; projectId: number; batchId: number };
+  | { scope: 'batch'; projectId: number; batchId: number; panel?: 'issue' };
 type Notice = NoticeTarget & { id: string; title: string; recipients: AccountId[]; at: number; detail: string; exportId?: string; status?: string };
-type VisibleNotice = { notice: Notice; context: string; href?: string };
+export type StoredNotice = Notice & { context: string; batchCreatedAt?: string; executorId?: string };
+type VisibleNotice = { notice: StoredNotice; links: NoticeLink[]; unavailable?: string };
 
-const exampleTime = (time: string) => Date.parse(`2026-12-03T${time}:00+08:00`);
+const exampleTime = (time: string, day = '03') => Date.parse(`2026-12-${day}T${time}:00+08:00`);
+export const noticeDetailPath = (id: string) => '/hawk/notice/?id=' + encodeURIComponent(id);
+const platformRecipients = DEMO_ACCOUNTS.map(user => user.account);
 const EXAMPLE_NOTICES: Notice[] = [
-  { id: 'project-slow-batches', scope: 'project', projectId: 234, recipients: ['liubei', 'guanyu'], at: exampleTime('10:12'), title: '项目有批次运行耗时待核查', detail: '近期有批次运行时间超过同类任务。请到项目详情查看相关批次的运行状态和节点进度。' },
-  { id: 'platform-transfer-incident', scope: 'platform', recipients: ['liubei', 'guanyu', 'zhangfei'], at: exampleTime('10:05'), title: '文件互传服务暂不可用', detail: '文件互传入口暂时无法打开。请等服务恢复后再使用该入口提交文件。' },
+  {
+    id: 'platform-release-demo', scope: 'platform', recipients: platformRecipients, at: exampleTime('16:00', '08'),
+    title: '算子地图更新（演示）', detail: '算子部署后可按 ID 查找。补齐名称、简介、类别和领域后，可在地图里上线。',
+    links: [{ label: '查看演示', href: '/hawk/stage-map/?operatorDemo=map' }],
+  },
+  {
+    id: 'platform-maintenance-demo', scope: 'platform', recipients: platformRecipients, at: exampleTime('15:00', '04'),
+    title: '文件互传服务维护（演示）', detail: '演示维护时段为 12 月 5 日 20:00–20:30（北京时间）。请避开该时段安排文件互传。',
+  },
+  {
+    id: 'project-slow-batches', scope: 'project', projectId: 234, recipients: ['liubei', 'guanyu'], at: exampleTime('10:12'),
+    title: '项目有批次运行耗时待核查', detail: '近期有批次运行时间超过同类任务。请到项目详情查看相关批次的运行状态和节点进度。',
+  },
+  {
+    id: 'platform-transfer-incident', scope: 'platform', recipients: platformRecipients, at: exampleTime('10:05'),
+    title: '文件互传服务暂不可用', detail: '文件互传入口暂时无法打开。请等服务恢复后再使用该入口提交文件。',
+  },
+  {
+    id: 'demo-auto-finish', scope: 'batch', projectId: 229, batchId: 5733, recipients: ['liubei'], at: exampleTime('18:10', '02'),
+    title: '批次已自动结束（演示）', detail: '批次已按自动结束设置完成，可查看批次结果。',
+  },
+  {
+    id: 'demo-import-finish', scope: 'batch', projectId: 232, batchId: 5776, recipients: ['liubei'], at: exampleTime('16:20', '02'),
+    title: '资源入库完成（演示）', detail: '资源已入库，可通过关联批次回看结果。',
+  },
+  {
+    id: 'demo-manual-finish', scope: 'batch', projectId: 233, batchId: 5788, recipients: ['liubei'], at: exampleTime('10:45', '02'),
+    title: '运行完成，待结束（演示）', detail: '批次处理已完成。请到批次详情核对结果，再执行结束。',
+  },
+  {
+    id: 'demo-finish-reminder', scope: 'batch', projectId: 233, batchId: 5788, recipients: ['liubei'], at: exampleTime('11:00'),
+    title: '批次完成超过 24 小时，待结束（演示）', detail: '这个批次仍未结束。请到批次详情核对结果并处理。',
+  },
+  {
+    id: 'demo-paused-reminder', scope: 'batch', projectId: 234, batchId: 5886, recipients: ['liubei'], at: exampleTime('09:35'),
+    title: '批次暂停超过 24 小时，待处理（演示）', detail: '请到执行器查看暂停原因和当前可用的操作。',
+  },
+  {
+    id: 'demo-batch-aborted', scope: 'batch', projectId: 234, batchId: 5799, panel: 'issue', recipients: ['liubei'], at: exampleTime('09:05', '02'),
+    title: '批次异常终止（演示）', detail: '输入资源缺少必需表头，批次无法继续。请到失败详情检查输入字段。',
+  },
 ];
+
+const exportStatus = (job: ExportJob) => job.status === 'succeeded' ? '已恢复' : job.status === 'generating' ? '重试中' : '待处理';
 
 function batchNotices(workspace: LocalWorkspace): Notice[] {
   const projects = new Map(workspace.projects.map(project => [project.id, project]));
@@ -46,13 +91,13 @@ function batchNotices(workspace: LocalWorkspace): Notice[] {
     const alarms = (batch.alarmDemo?.sent ?? []).flatMap(({ level, at }): Notice[] => {
       if (!owner || at < Date.UTC(2000, 0, 1) || ![20, 50, 80].includes(level)) return [];
       return [{
-        ...target, id: `alarm-${batch.id}-${level}`, recipients: [owner], at,
+        ...target, panel: 'issue', id: `alarm-${batch.id}-${level}`, recipients: [owner], at,
         title: `批次失败率达到 ${level}% 告警档`,
         detail: `${level === 20 ? '飞书普通告警' : '飞书加急告警'}。查看批次详情，确认失败节点和原因，再决定是否需要暂停或重试。`,
       }];
     });
-    const exports = (jobsByBatch.get(batch.id) ?? []).flatMap(job => {
-      // Keep the original failure event and timestamp after retries change the job's current state.
+    const failedExports = (jobsByBatch.get(batch.id) ?? []).flatMap(job => {
+      if (job.executorId !== undefined && job.executorId !== batch.executorId) return [];
       const failure = job.attempts.find(attempt => attempt.error && attempt.finishedAt !== undefined);
       const at = failure?.finishedAt ?? (job.status === 'failed' ? job.snapshotAt : undefined);
       if (at === undefined) return [];
@@ -60,34 +105,72 @@ function batchNotices(workspace: LocalWorkspace): Notice[] {
         ...target, id: `export-failed-${job.requestId}`, exportId: job.id, at,
         recipients: DEMO_ACCOUNTS.filter(user => user.account === owner || job.actor === `${user.name}（${user.account}）`).map(user => user.account),
         title: '批次导出失败',
-        detail: job.status === 'succeeded' ? '重试已成功。可在导出记录下载交付文件。'
-          : job.status === 'generating' ? '正在重试导出，可在导出记录查看进度。'
-            : '交付文件未生成，已处理结果保留。请查看导出记录中的原因，再重试导出。',
-        status: job.status === 'succeeded' ? '已恢复' : job.status === 'generating' ? '重试中' : '待处理',
+        detail: failure?.error || job.error || '交付文件未生成，已处理结果保留。请查看导出记录中的原因，再重试导出。',
+        status: exportStatus(job),
       } satisfies Notice];
     });
-    return [...alarms, ...exports];
+    return [...alarms, ...failedExports];
   });
 }
 
+export function withNoticeHistory(workspace: LocalWorkspace, previous?: LocalWorkspace): LocalWorkspace {
+  const history = new Map<string, StoredNotice>();
+  for (const notice of previous?.noticeHistory ?? []) history.set(notice.id, notice);
+  for (const notice of workspace.noticeHistory ?? []) if (!history.has(notice.id)) history.set(notice.id, notice);
+
+  const projects = new Map(workspace.projects.map(project => [project.id, project]));
+  const batches = new Map(workspace.batches.map(batch => [batch.id, batch]));
+  for (const notice of [...EXAMPLE_NOTICES, ...batchNotices(workspace)]) {
+    if (history.has(notice.id)) continue;
+    if (notice.scope === 'platform') {
+      history.set(notice.id, { ...notice, context: '机器标注平台' });
+      continue;
+    }
+    const project = projects.get(notice.projectId);
+    const batch = notice.scope === 'batch' ? batches.get(notice.batchId) : undefined;
+    if (!project || (notice.scope === 'batch' && batch?.projectId !== project.id)) continue;
+    history.set(notice.id, {
+      ...notice, context: batch ? `${project.name} / ${batch.name}` : project.name,
+      batchCreatedAt: batch?.createdAt, executorId: batch?.executorId,
+    });
+  }
+  const jobs = new Map((workspace.exportJobs ?? []).map(job => [job.id, job]));
+  const noticeHistory = [...history.values()].map(notice => {
+    if (notice.scope !== 'batch' || !notice.exportId) return notice;
+    const job = jobs.get(notice.exportId);
+    if (!job || job.batchId !== notice.batchId || notice.id !== `export-failed-${job.requestId}`) return notice;
+    const status = exportStatus(job);
+    return notice.status === status ? notice : { ...notice, status };
+  });
+  return { ...workspace, noticeHistory };
+
+}
+
 export function visibleNotices(workspace: LocalWorkspace, account: AccountId) {
-  return [...EXAMPLE_NOTICES, ...batchNotices(workspace)].flatMap<VisibleNotice>(notice => {
+  return (workspace.noticeHistory ?? []).flatMap<VisibleNotice>(notice => {
     if (!notice.recipients.includes(account)) return [];
-    if (notice.scope === 'platform') return [{ notice, context: '机器标注平台', href: undefined }];
+    if (notice.scope === 'platform') return [{ notice, links: notice.links ?? [] }];
     const project = workspace.projects.find(row => row.id === notice.projectId);
-    if (!project || !canViewProject(account, project)) return [];
-    const projectPath = `/hawk/project/detail/${project.id}`;
-    if (notice.scope === 'project') return [{ notice, context: project.name, href: projectPath }];
-    const batch = workspace.batches.find(row => row.projectId === project.id && row.id === notice.batchId);
-    if (!batch) return [];
+    if (!canViewProject(account, project)) return [];
+    const projectPath = `/hawk/project/detail/${notice.projectId}`;
+    if (notice.scope === 'project') return [{ notice, links: [{ label: '查看项目', href: projectPath }] }];
+
+    const batch = workspace.batches.find(row => row.projectId === notice.projectId && row.id === notice.batchId &&
+      row.createdAt === notice.batchCreatedAt && row.executorId === notice.executorId);
+    if (!batch) return [{ notice, links: [], unavailable: '关联批次已删除' }];
     if (batch.executorId && !workspace.executors.some(row => row.id === batch.executorId &&
-      row.projectId === project.id && row.runtime?.batchIds.includes(batch.id))) return [];
-    const panel = notice.exportId ? `panel=export-record&exportId=${encodeURIComponent(notice.exportId)}` : 'panel=issue';
+      row.projectId === notice.projectId && row.runtime?.batchIds.includes(batch.id))) {
+      return [{ notice, links: [], unavailable: '关联执行器不可用' }];
+    }
+    if (notice.exportId && !workspace.exportJobs?.some(job => job.id === notice.exportId && job.batchId === batch.id && notice.id === `export-failed-${job.requestId}`)) {
+      return [{ notice, links: [], unavailable: '关联导出记录不可用' }];
+    }
+    const panel = notice.exportId ? `panel=export-record&exportId=${encodeURIComponent(notice.exportId)}` : notice.panel ? 'panel=' + notice.panel : '';
     const href = batch.executorId
-      ? `/hawk/pipeline/executor/?id=${encodeURIComponent(batch.executorId)}&batchId=${batch.id}&${panel}`
-      : `${projectPath}/batch/${batch.id}?${panel}`;
-    return [{ notice, context: `${project.name} / ${batch.name}`, href }];
-  }).sort((left, right) => right.notice.at - left.notice.at);
+      ? `/hawk/pipeline/executor/?id=${encodeURIComponent(batch.executorId)}&batchId=${batch.id}${panel ? '&' + panel : ''}`
+      : `${projectPath}/batch/${batch.id}${panel ? '?' + panel : ''}`;
+    return [{ notice, links: [{ label: notice.exportId ? '查看导出记录' : '查看批次', href }] }];
+  }).sort((left, right) => right.notice.at - left.notice.at || left.notice.id.localeCompare(right.notice.id));
 }
 
 const executorId = 'notification-demo';

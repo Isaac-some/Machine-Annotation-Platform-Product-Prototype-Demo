@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { blockedOnlineNodes, operatorIsOnline, PREVIEW_OPERATOR } = require('../src/lib/operator-publication.ts');
+const { blockedOnlineNodes, operatorComposeRestriction, operatorIsOnline, OFFLINE_CATALOGUE_OPERATOR, PREVIEW_OPERATOR } = require('../src/lib/operator-publication.ts');
 
 const handler = (id, operatorId) => ({ id, data: { operatorId } });
 const reference = (id, flowId, flowVersion) => ({ id, data: { flowId, flowVersion } });
@@ -11,6 +11,20 @@ const reference = (id, flowId, flowVersion) => ({ id, data: { flowId, flowVersio
 test('deployed sample starts out of the editor until explicitly listed', () => {
   assert.equal(operatorIsOnline(PREVIEW_OPERATOR, {}), false);
   assert.equal(operatorIsOnline(PREVIEW_OPERATOR, { operatorByCode: { [PREVIEW_OPERATOR]: { online: true } } }), true);
+});
+
+test('high-risk storage transfer remains restricted even when listed', () => {
+  for (const code of ['storage.copy_between', 'demo.object_storage.transfer']) {
+    const map = { operatorByCode: { [code]: { online: true } } };
+    assert.equal(operatorIsOnline(code, map), true);
+    assert.match(operatorComposeRestriction(code), /高风险/);
+    const issues = blockedOnlineNodes({ nodes: [handler('transfer', code)] }, map, () => undefined);
+    assert.equal(issues[0]?.nodeId, 'transfer');
+    assert.match(issues[0].message, /高风险/);
+  }
+  assert.equal(operatorIsOnline(OFFLINE_CATALOGUE_OPERATOR, {}), false);
+  assert.equal(operatorComposeRestriction('texture.extract_layers'), undefined);
+  assert.deepEqual(blockedOnlineNodes({ nodes: [handler('texture', 'texture.extract_layers')] }, {}, () => undefined), []);
 });
 
 test('a direct and a nested offline operator are reported at their respective canvas nodes', () => {

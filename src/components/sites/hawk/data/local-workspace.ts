@@ -8,7 +8,7 @@ import { BATCHES, type BatchRow } from './mock-batches';
 import type { TrialInstance } from './trial-instances';
 import type { ExecutorSettings } from './executor-settings';
 import { normalizeProjectAssociations } from './workspace-projects';
-import { withAsyncNoticeExamples, withMessageExamples } from './message-center';
+import { withAsyncNoticeExamples, withMessageExamples, withNoticeHistory, type StoredNotice } from './message-center';
 import type { DeliveryMode, ExportJob } from './delivery';
 import type { StreamPolicy, StreamRun } from './executor-streaming';
 
@@ -41,19 +41,21 @@ export interface LocalExecutor {
     urgent?: boolean;
   };
 }
-export interface LocalWorkspace { lastSimulationTick?: number; exportJobs?: ExportJob[]; trialRuns?: TrialInstance[]; groups: PipelineGroup[]; executors: LocalExecutor[]; projects: ProjectRow[]; batches: BatchRow[]; }
+export interface LocalWorkspace { noticeHistory?: StoredNotice[]; lastSimulationTick?: number; exportJobs?: ExportJob[]; trialRuns?: TrialInstance[]; groups: PipelineGroup[]; executors: LocalExecutor[]; projects: ProjectRow[]; batches: BatchRow[]; }
 export const WORKSPACE_EVENT = 'hawk-workspace-change';
 export const WORKSPACE_ERROR_EVENT = 'hawk-workspace-storage-error';
 export const WORKSPACE_RESUME_EVENT = 'hawk-workspace-runtime-resume';
 const DATABASE_NAME = 'annotation-demo.workspace.v2';
 const LEGACY_DATABASE_NAME = 'annotation-demo.workspace.v1';
 const RESULT_STORE = 'batch-results';
-const initialWorkspace = (): LocalWorkspace => withAsyncNoticeExamples(withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES }));
+const initialWorkspace = (): LocalWorkspace => withNoticeHistory(
+  withAsyncNoticeExamples(withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES })),
+);
 function decodeWorkspace(raw: string): LocalWorkspace {
   const parsed = JSON.parse(raw) as Partial<LocalWorkspace> | null;
   parsed?.executors?.forEach(normalizeExecutorTarget);
   return normalizeProjectAssociations(parsed && Array.isArray(parsed.groups) && Array.isArray(parsed.executors)
-    ? withAsyncNoticeExamples(withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES, ...parsed }))
+    ? withNoticeHistory(withAsyncNoticeExamples(withMessageExamples({ groups: PIPELINE_GROUPS, executors: [], projects: PROJECTS, batches: BATCHES, ...parsed })))
     : initialWorkspace());
 }
 const serverSnapshot = initialWorkspace();
@@ -158,7 +160,7 @@ export function writeWorkspace(next: LocalWorkspace): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
   committedWorkspace ??= workspaceCache ?? readBaseWorkspace();
   const epoch = storageEpoch;
-  const normalized = normalizeProjectAssociations(next);
+  const normalized = withNoticeHistory(normalizeProjectAssociations(next), workspaceCache ?? committedWorkspace);
   workspaceCache = normalized;
   announceChange();
   const operation = persistQueue.then(async () => {

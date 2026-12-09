@@ -1,5 +1,6 @@
 import type { Edge, Node } from "@xyflow/react";
-import { PREVIEW_OPERATOR } from "../../../src/lib/operator-publication";
+import { PREVIEW_OPERATOR, operatorComposeRestriction } from "../../../src/lib/operator-publication";
+import { OPERATORS } from "../../../src/components/sites/hawk/data/mock-operators";
 import rawOperators from "../data/operators.json";
 
 export type FieldCardinality = "one" | "many" | string;
@@ -22,6 +23,7 @@ export interface ConfigField {
   constraints?: string;
 }
 
+export const DEFAULT_STAGE_CONCURRENCY = 128;
 export const isRateField = (key: string) => /qps|并发|concurrency/i.test(key);
 
 export interface ConditionRule {
@@ -323,7 +325,14 @@ const normalizeDemo: OperatorDefinition = {
   outputs: [{ key: 'normalized_text', type: 'String', semanticType: 'text', cardinality: 'one' }],
   risks: [], kind: 'handler',
 };
-export const operators: OperatorDefinition[] = [...controlOperators, ...handlerOperators, normalizeDemo];
+const catalogueDemoOperators: OperatorDefinition[] = OPERATORS
+  .filter(operator => !operatorComposeRestriction(operator.code))
+  .map(operator => ({
+    id: operator.code, name: operator.name, description: operator.description, domains: operator.tags,
+    capabilities: [], behavior: operator.category.split(" / ")[0].toLowerCase(),
+    cardinality: "", executionPattern: "local", inputs: [], outputs: [], config: [], risks: [], kind: "handler",
+  }));
+export const operators: OperatorDefinition[] = [...controlOperators, ...handlerOperators, normalizeDemo, ...catalogueDemoOperators];
 export const operatorMap = new Map(operators.map((operator) => [operator.id, operator]));
 export const edgeRelationOperatorIds: EdgeRelationOperatorId[] = ["control.transform"];
 export const edgeRelations = controlOperators.filter((operator) => edgeRelationOperatorIds.includes(operator.id as EdgeRelationOperatorId));

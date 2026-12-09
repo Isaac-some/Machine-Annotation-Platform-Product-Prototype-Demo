@@ -1,0 +1,58 @@
+.headerTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #1f2329;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: normal;
+}
+
+button.taskTrigger {
+  gap: 6px;
+  padding-inline: 10px;
+  background: #f3f4f6;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.taskIcon { color: #52647b; }
+.taskChevron { font-size: 10px; }
+.compactTaskLabel { display: none; }
+.accountSelect { width: 184px; }
+
+.taskPanel {
+  display: flex;
+  flex-direction: column;
+  width: min(416px, calc(100vw - 48px));
+  max-height: 80vh;
+}
+
+.taskPanelHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 64px;
+  padding: 8px 12px;
+}
+
+@media (max-width: 520px) {
+  :global(.ant-pro-global-header-right-content):has(.headerActions) { min-width: 0 !important; }
+  .headerTitle > span { display: none; }
+  .headerActions { gap: 4px; }
+  .accountSelect { width: 158px; }
+  button.taskTrigger { padding-inline: 6px; }
+  .taskTrigger .taskIcon, .taskLabel, .taskChevron { display: none; }
+  .compactTaskLabel { display: inline; }
+  .taskPopover { inset-inline: 12px auto !important; }
+  .taskPopover :global(.ant-popover-arrow) { display: none; }
+}

@@ -20,6 +20,7 @@ import { DatabaseOutlined, ExportOutlined } from "@ant-design/icons";
 import { CLUSTER_LOAD, TASKS } from "./data/mock-projects";
 import { publicAsset } from "@/lib/demo-navigation";
 import { DemoAccountSelect, MessageCenter } from "./message-center";
+import styles from "./hawk-shell.module.css";
 
 
 
@@ -62,9 +63,9 @@ function TaskPanel() {
   );
 
   return (
-    <div style={{ width: 416, display: "flex", flexDirection: "column", maxHeight: "80vh" }}>
+    <div className={styles.taskPanel}>
       {/* header：icon + 标题组 + segmented */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 20px", height: 64 }}>
+      <div className={styles.taskPanelHeader}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div
             style={{
@@ -138,7 +139,6 @@ function TaskPanel() {
 
 export function HawkShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname().replace(/\/$/, '') || '/';
-  const isStageMap = pathname === "/hawk/stage-map" || pathname === "/hawk/stage-map/flows";
 
   const menuItems = useMemo(() => [
     { path: "/hawk/project", name: "项目管理", icon: <UserOutlined /> },
@@ -199,22 +199,23 @@ export function HawkShell({ children }: { children: React.ReactNode }) {
           pageContainer: { paddingBlockPageContainerContent: 0, paddingInlinePageContainerContent: 0 },
         }}
         headerTitleRender={(logo, title) => (
-          <a style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className={styles.headerTitle}>
             {logo}
-            <span style={{ fontSize: 18, fontWeight: 600, color: "rgba(0,0,0,0.88)" }}>{title}</span>
-          </a>
+            <span>{title}</span>
+          </span>
         )}
-        actionsRender={() => [
-          <Popover key="tasks" content={<TaskPanel />} trigger="click" placement="bottomRight">
-            <a style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "rgba(0,0,0,0.65)", background: "#f5f5f5", borderRadius: 16, padding: "4px 12px", height: 32, lineHeight: "24px", ...(isStageMap && { minWidth: 0, maxWidth: "100%" }) }}>
-              <LineChartOutlined style={{ color: "#ff4d4f" }} />
-              <strong style={{ color: "rgba(0,0,0,0.88)", fontWeight: 600, ...(isStageMap && { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }) }}>{TASKS.length} 条任务示例</strong>
-              <DownOutlined style={{ fontSize: 10 }} />
-            </a>
-          </Popover>,
-          <MessageCenter key="messages" />,
-          <DemoAccountSelect key="user" />,
-        ]}
+        actionsRender={() => <div className={styles.headerActions}>
+          <Popover content={<TaskPanel />} trigger="click" placement="bottomRight" classNames={{ root: styles.taskPopover }}>
+            <Button className={styles.taskTrigger} type="text" aria-label={TASKS.length + " 条任务示例"}>
+              <LineChartOutlined className={styles.taskIcon} />
+              <span className={styles.taskLabel}>{TASKS.length} 条任务示例</span>
+              <span className={styles.compactTaskLabel} aria-hidden="true">任务示例</span>
+              <DownOutlined className={styles.taskChevron} />
+            </Button>
+          </Popover>
+          <MessageCenter />
+          <DemoAccountSelect className={styles.accountSelect} size="middle" />
+        </div>}
         contentStyle={{ minHeight: "calc(100vh - 56px)" }}
         style={{ minHeight: "100vh" }}
       >

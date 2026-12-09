@@ -8,7 +8,9 @@ import { ExecutorComposer, type SplitComposer, type SplitPublication } from '@/c
 import { draftProjectId } from '@/components/sites/hawk/data/workspace-projects';
 import { syncTrialInstances } from '@/components/sites/hawk/data/trial-instances';
 
-import { DEMO_DRAFT } from '@/lib/operator-publication';
+import { DEMO_DRAFT, operatorComposeRestriction, operatorIsOnline, readCurrentOperatorMap } from '@/lib/operator-publication';
+import { getOperator } from '../../../../../openhandle/app/lib/workflow';
+import { WorkflowCreateDialog } from '@/components/sites/hawk/pipeline/workflow-create-dialog';
 import { EXISTING_BATCH_PATH, OPERATOR_DEMO_ENTRIES, OPERATOR_DEMO_PROJECT, OPERATOR_SEARCH_DRAFT, prepareOperatorDemo } from '@/components/sites/hawk/data/operator-policy-demos';
 import { canViewProject } from '@/components/sites/hawk/data/message-center';
 import { useDemoAccount } from '@/components/sites/hawk/message-center';
@@ -17,9 +19,15 @@ function EditorInner() {
   const router = useRouter();
   const params = useSearchParams();
   const draft = params.get('draft') ?? 'p-101';
-  const pipelinePath = params.get('from') === 'operator-copy' ? '/hawk/pipeline/?operatorDemo=copy' : '/hawk/pipeline/';
+  const seedCode = params.get('from') === 'operator-map' ? params.get('operator') : null;
+  const fromMap = Boolean(seedCode && /^new-[\da-f-]{36}$/.test(draft));
+  const seed = fromMap && seedCode ? getOperator(seedCode) : undefined;
+  const mapId = params.get('mapId');
+  const mapPath = mapId ? '/hawk/stage-map/?id=' + encodeURIComponent(mapId) : '/hawk/stage-map/';
+  const pipelinePath = fromMap ? mapPath : params.get('from') === 'operator-copy' ? '/hawk/pipeline/?operatorDemo=copy' : '/hawk/pipeline/';
   const iframe = useRef<HTMLIFrameElement>(null);
   const [split, setSplit] = useState<Omit<SplitComposer, 'onPublish'> | null>(null);
+  const [assignProject, setAssignProject] = useState(false);
   const workspace = useWorkspace();
   const account = useDemoAccount();
   const requested = params.get('operatorDemo');
@@ -36,10 +44,12 @@ function EditorInner() {
       .catch(error => { if (active) setPrepError(error.message); });
     return () => { active = false; };
   }, [allowed, demo]);
-  const flow = workspace.groups.flatMap(group => group.drafts).find(item => item.id === draft);
-  const projectId = draftProjectId(workspace, draft);
+  // Keep the iframe mounted until the project assignment has been persisted.
+  const flow = assignProject ? undefined : workspace.groups.flatMap(group => group.drafts).find(item => item.id === draft);
+  const projectId = assignProject ? undefined : draftProjectId(workspace, draft);
   const project = workspace.projects.find(project => project.id === projectId);
-  const query = new URLSearchParams({ prototype: 'phase2', profile: 'trial', draft, title: flow?.name ?? '新建工作流', project: project?.name ?? '', projectId: projectId === undefined ? '' : String(projectId) });
+  const query = new URLSearchParams({ prototype: 'phase2', profile: 'trial', draft, title: flow?.name ?? (seed ? seed.name + '工作流' : '新建工作流'), project: project?.name ?? '', projectId: projectId === undefined ? '' : String(projectId) });
+  if (fromMap && !flow && seed) query.set('seedOperator', seed.id);
   if (demo === 'search') query.set('operatorSearch', '1');
   if (params.get('trial')) query.set('trial', params.get('trial')!);
   const source = (process.env.NEXT_PUBLIC_BASE_PATH || '') + '/sites/hawk/openhandle/index.html?' + query;
@@ -64,6 +74,9 @@ function EditorInner() {
       if (event.data?.type === 'hawk:back') {
         router.push(pipelinePath);
       }
+      if (event.data?.type === 'hawk:assign-project' && fromMap && !readWorkspace().groups.some(group => group.drafts.some(item => item.id === draft))) {
+        setAssignProject(true);
+      }
       if (event.data?.type === 'hawk:published') {
         router.push(typeof event.data.executorId === 'string' ? '/hawk/pipeline/executor?id=' + encodeURIComponent(event.data.executorId) : pipelinePath);
       }
@@ -74,7 +87,7 @@ function EditorInner() {
       const current = readWorkspace();
       if (current.trialRuns?.some(run => run.draftId === draft && run.phase === 'running')) writeWorkspace({ ...current, trialRuns: current.trialRuns.map(run => run.draftId === draft && run.phase === 'running' ? { ...run, phase: 'failed' } : run) });
     };
-  }, [draft, pipelinePath, router]);
+  }, [draft, fromMap, pipelinePath, router]);
   useEffect(() => {
     let active = true;
     const initialized = localStorage.getItem(WORKSPACE_KEY) === null ? writeWorkspace(readWorkspace()) : Promise.resolve(true);
@@ -92,6 +105,12 @@ function EditorInner() {
   };
   if (demo && (!allowed || prepared !== demo)) return <p style={{ padding: 24 }}>{!allowed ? '该演示项目不可用' : prepError || '正在准备演示数据…'}</p>;
   if (!workspaceReady) return <p style={{ padding: 24 }}>{prepError || '正在载入工作流…'}</p>;
+  if (seedCode && !flow && (!fromMap || seed?.kind !== 'handler' || operatorComposeRestriction(seedCode) || !operatorIsOnline(seedCode, readCurrentOperatorMap()))) {
+    return <div style={{ padding: 24 }}>
+      <p>{operatorComposeRestriction(seedCode) ?? '该算子当前不可用于新工作流。'}</p>
+      <a href={publicAsset(mapPath)}>返回算子地图</a>
+    </div>;
+  }
   if (flow?.status === 'published') return <div style={{ padding: 24 }}>
     <h2>{flow.name} · 已发布</h2>
     <p>发布版本 {flow.version ?? 1}。新需求请从工作流列表复制为新工作流。</p>
@@ -99,7 +118,10 @@ function EditorInner() {
   </div>;
   return <div style={{ position: 'fixed', inset: 0, background: '#fff', zIndex: 100 }}>{source && <iframe ref={iframe} src={source} title="工作流手动编排" style={{ border: 'none', width: '100%', height: '100%' }} />}{demo && <nav aria-label="上线策略演示导航" style={{ position: 'fixed', right: 26, bottom: 5, zIndex: 101, display: 'flex', gap: 14, padding: '6px 12px', background: '#eff6ff', borderRadius: 6 }}>
     <a href={publicAsset(OPERATOR_DEMO_ENTRIES[0].path)}>算子地图</a><a href={publicAsset(EXISTING_BATCH_PATH)}>用原工作流新建批次</a>
-  </nav>}<ExecutorComposer open={Boolean(split)} flows={[]} onCreated={() => {}} onCancel={() => reply()} split={split ? { ...split, onPublish: publication => reply(publication) } : undefined} /></div>;
+  </nav>}<ExecutorComposer open={Boolean(split)} flows={[]} onCreated={() => {}} onCancel={() => reply()} split={split ? { ...split, onPublish: publication => reply(publication) } : undefined} />
+    {fromMap && <WorkflowCreateDialog open={assignProject} existingDraft={{ id: draft, title: query.get('title')! }}
+      onClose={() => setAssignProject(false)} onCreated={() => setAssignProject(false)} />}
+  </div>;
 }
 
 export default function EditorPage() { return <Suspense><EditorInner /></Suspense>; }

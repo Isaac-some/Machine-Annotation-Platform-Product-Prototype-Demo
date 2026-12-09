@@ -5,6 +5,12 @@ export const PREVIEW_OPERATOR = 'demo.field.normalize';
 export const DEMO_FLOW = 'flow.operator-publication-preview';
 export const DEMO_WORKFLOW = 'demo-1208-published';
 export const DEMO_DRAFT = 'demo-1208-draft';
+const storageTransferIds = new Set(['storage.copy_between', 'demo.object_storage.transfer']);
+export const OFFLINE_CATALOGUE_OPERATOR = 'sample.sidecar_preview';
+
+export function operatorComposeRestriction(code: string) {
+  return storageTransferIds.has(code) ? '高风险算子，不能添加到工作流' : undefined;
+}
 
 type OperatorOverride = { online?: boolean; name?: string; description?: string; category?: string; tags?: string[] };
 type MapData<T extends OperatorOverride = OperatorOverride> = { operatorByCode?: Record<string, T>; flowAvailability?: Record<string, boolean> };
@@ -12,7 +18,7 @@ export function readOperatorMap<T extends OperatorOverride = OperatorOverride>(r
   try { return JSON.parse(raw ?? '{}') ?? {}; } catch { return {}; }
 }
 export function operatorIsOnline(code: string, map: MapData) {
-  return map.operatorByCode?.[code]?.online ?? code !== PREVIEW_OPERATOR;
+  return map.operatorByCode?.[code]?.online ?? (code !== PREVIEW_OPERATOR && code !== OFFLINE_CATALOGUE_OPERATOR);
 }
 export function readCurrentOperatorMap() {
   return readOperatorMap(localStorage.getItem(OPERATOR_MAP_KEY));
@@ -27,7 +33,9 @@ export function blockedOnlineNodes(graph: PublicationGraph, map: MapData, resolv
       if (!data) return [];
       if (!data.flowId) {
         const code = data.operatorId || data.op;
-        return code && !operatorIsOnline(code, map) ? [code] : [];
+        if (!code) return [];
+        const restriction = operatorComposeRestriction(code);
+        return restriction ? [`${code}（${restriction}）`] : !operatorIsOnline(code, map) ? [code] : [];
       }
       const identity = JSON.stringify([data.flowId, data.flowVersion]);
       if (seen.has(identity)) return [data.flowId];
@@ -37,7 +45,7 @@ export function blockedOnlineNodes(graph: PublicationGraph, map: MapData, resolv
   }
   return graph.nodes.flatMap(node => {
     const blocked = [...new Set(codes([node], new Set()))];
-    return blocked.length ? [{ nodeId: node.id, message: `算子未上线或引用无法确认：${blocked.join('、')}` }] : [];
+    return blocked.length ? [{ nodeId: node.id, message: `以下算子或工作流不可用于新编排：${blocked.join('、')}` }] : [];
   });
 }
 

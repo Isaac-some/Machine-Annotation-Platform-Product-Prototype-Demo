@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { publicAsset, useRouter } from "@/lib/demo-navigation";
-import { Button, Empty, Form, Input, Modal, Popconfirm, Select, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from "antd";
+import { Button, Empty, Form, Input, Modal, Popconfirm, Select, Switch, Table, Tabs, Tooltip, Typography, message } from "antd";
 import { EditOutlined, ExportOutlined, LeftOutlined, PlusOutlined, PoweroffOutlined, RightOutlined, SaveOutlined, SearchOutlined, StarFilled, StarOutlined } from "@ant-design/icons";
 import { AudioLines, Boxes, Database, FileText, Grid2X2, Image as ImageIcon, Layers, Map, Package, ScanLine, ShieldCheck, Sparkles, Table2, Video, Workflow } from "lucide-react";
 import { OPERATOR_DETAIL, OPERATORS, OPERATOR_FILTERS, type OperatorCategory, type OperatorRow } from "../data/mock-operators";
@@ -14,10 +14,9 @@ import { setWorkflowFavorite, useWorkflowFavorites } from "../data/workflow-favo
 import { canViewProject } from "../data/message-center";
 import { groupProjectId } from "../data/workspace-projects";
 import { useDemoAccount } from "../message-center";
-import { WorkflowCreateDialog } from "../pipeline/workflow-create-dialog";
 import { declaredWorkflowInputs } from "../data/workflow-input-fields";
 import { operators as editorOperators, domainLabels, isRateField, type ConfigField } from '../../../../../openhandle/app/lib/workflow';
-import { OPERATOR_MAP_KEY, OPERATOR_MAP_EVENT, PREVIEW_OPERATOR, readOperatorMap, type PublicationGraph } from '@/lib/operator-publication';
+import { OPERATOR_MAP_KEY, OPERATOR_MAP_EVENT, PREVIEW_OPERATOR, operatorComposeRestriction, readOperatorMap, type PublicationGraph } from '@/lib/operator-publication';
 import { OPERATOR_EDITOR_PATH } from '../data/operator-policy-demos';
 import { publishedGraphKey, workflowListingIssue } from '../data/workflow-publications';
 import styles from "./stage-map.module.css";
@@ -25,12 +24,13 @@ import styles from "./stage-map.module.css";
 type Metadata = { usage?: string; prerequisite?: string; risks?: string; };
 type LocalOperator = Omit<OperatorRow, 'category'> & Metadata & { category?: OperatorCategory; };
 const editorDefinitions = editorOperators.filter(op => op.kind === 'handler');
-const registeredOperators: LocalOperator[] = editorDefinitions.map((op, index) => {
+const registeredOperators: LocalOperator[] = editorDefinitions.flatMap((op, index) => {
+  if (OPERATORS.some(operator => operator.code === op.id)) return [];
   const preview = op.id === PREVIEW_OPERATOR;
   const category = OPERATOR_FILTERS.slice(1).find(value => value.toLowerCase().startsWith(op.behavior + ' /')) as OperatorCategory | undefined;
-  return { id: 1000 + index, code: op.id, name: preview ? '' : op.name, description: preview ? '' : op.description,
+  return [{ id: 1000 + index, code: op.id, name: preview ? '' : op.name, description: preview ? '' : op.description,
     tags: preview ? [] : op.domains.map(domain => domainLabels[domain] ?? domain),
-    category: preview ? undefined : category, calls30d: 0, online: !preview };
+    category: preview ? undefined : category, calls30d: 0, online: !preview }];
 });
 type MapStore = { operators: Record<string, Partial<LocalOperator>>; flowUsage: Record<string, string>; flowAvailability: Record<string, boolean>; operatorByCode: Record<string, Partial<LocalOperator>>; };
 type GraphNode = { id: string; type?: string; data?: { label?: string; op?: string; operatorId?: string; kind?: string; config?: Record<string, unknown>; inputs?: unknown[]; outputs?: { key?: string; name?: string; }[]; }; };
@@ -111,17 +111,17 @@ function defaultConfigValue(field: ConfigField) {
   return field.defaultValue?.trim() || field.constraints?.match(/(?:^|;)default:([^;]+)/)?.[1]?.trim();
 }
 
-function OperatorRates({ fields }: { fields: ConfigField[] }) {
+function OperatorRates({ fields, defaults }: { fields: ConfigField[]; defaults?: OperatorRow["rateDefaults"] }) {
   const groups = [
-    { label: "QPS", fields: fields.filter(field => /qps/i.test(field.key)) },
-    { label: "并发", fields: fields.filter(field => !/qps/i.test(field.key)) },
+    { label: "QPS", fields: fields.filter(field => /qps/i.test(field.key)), fallback: defaults?.qps ?? "—" },
+    { label: "并发", fields: fields.filter(field => !/qps/i.test(field.key)), fallback: defaults?.concurrency ?? "—" },
   ];
   return <dl className={styles.rateGrid}>{groups.map(group => <div key={group.label}>
     <dt>{group.label}</dt>
     {group.fields.length ? group.fields.map(field => <dd key={field.key}>
       {group.fields.length > 1 && <span>{field.key} </span>}
-      {rateValue(defaultConfigValue(field)) ?? <span>未记录</span>}
-    </dd>) : <dd><span>未记录</span></dd>}
+      {rateValue(defaultConfigValue(field)) ?? group.fallback}
+    </dd>) : <dd>{group.fallback}</dd>}
   </div>)}</dl>;
 }
 
@@ -155,7 +155,6 @@ export function StageMapPage() {
   const [detailTab, setDetailTab] = useState("basic");
   const [editOpen, setEditOpen] = useState(false); const [flowIndex, setFlowIndex] = useState(0);
   const [form] = Form.useForm(); const [msg, contextHolder] = message.useMessage();
-  const [compose, setCompose] = useState<{ code: string; name: string }>();
   const [listingFlow, setListingFlow] = useState<MapFlow>();
   const [listingForm] = Form.useForm<NonNullable<PipelineDraft["catalogue"]>>();
   const [listingSaving, setListingSaving] = useState(false);
@@ -234,13 +233,39 @@ export function StageMapPage() {
   const resource = selectedOp && COMPUTE_RESOURCES[selectedOp.code];
   const operatorRateFields = selectedDefinition?.config.filter(field => isRateField(field.key)) ?? [];
   const operatorAdvancedFields = selectedDefinition?.config.filter(field => !isRateField(field.key)) ?? [];
-  const composeAvailable = !!selectedOp && selectedOp.online && !!selectedDefinition;
+  const composeRestriction = selectedOp && operatorComposeRestriction(selectedOp.code);
+  const operatorOnlineMessage = composeRestriction ? "算子已在地图上线" : "算子已上线，可添加到工作流";
   const description = flowMode ? selectedFlow?.description ?? "暂无简介" : selectedOp?.description;
   const linkedFlows = selectedOp ? references(selectedOp) : [];
   const linkedFlow = linkedFlows[flowIndex % Math.max(1, linkedFlows.length)];
   const operatorStatus = (op: LocalOperator) => op.online ? "已上线" : operatorState(op) === "unlisted" ? "未上线" : "已下线";
   const metric = (op: Pick<OperatorRow, "calls30d">) => days === 30 ? op.calls30d.toLocaleString("en-US") : Math.floor(op.calls30d * 7 / 30).toLocaleString("en-US");
+  const [descriptionTip, setDescriptionTip] = useState<string | null>(null);
+  const descriptionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(descriptionTimer.current), []);
+
+  function hideDescription() {
+    clearTimeout(descriptionTimer.current);
+    setDescriptionTip(null);
+  }
+
+  function listDescription(id: string, description: string | null | undefined) {
+    return <Tooltip title={description} placement="bottomLeft" trigger={[]}
+      open={descriptionTip === id} classNames={{ root: styles.descriptionTooltip }}>
+      <span className={styles.itemDescription} onMouseEnter={event => {
+        hideDescription();
+        const text = event.currentTarget;
+        if (description && text.scrollWidth > text.clientWidth) {
+          descriptionTimer.current = setTimeout(() => {
+            if (text.isConnected && text.scrollWidth > text.clientWidth) setDescriptionTip(id);
+          }, 500);
+        }
+      }} onMouseLeave={hideDescription}>{description || "暂无简介"}</span>
+    </Tooltip>;
+  }
+
   const selectItem = (id: string) => {
+    hideDescription();
     setSelectedId(id);
     setDetailTab("basic");
     setFlowIndex(0);
@@ -279,7 +304,7 @@ export function StageMapPage() {
         saveMap({ ...live, operatorByCode: { ...live.operatorByCode, [selectedOp.code]: { ...live.operatorByCode?.[selectedOp.code], ...values, ...(listing ? { online: true } : {}) } } });
       }
       setListing(false);
-      setEditOpen(false); msg.success(listing ? "已上线，可以在工作流编排中使用" : "已保存到本地原型");
+      setEditOpen(false); msg.success(listing ? operatorOnlineMessage : "已保存到本地原型");
     } catch (error) { if (error instanceof Error) msg.error("保存失败，请检查本地存储后重试"); }
   };
   function currentManagedFlow(id: string) {
@@ -342,7 +367,7 @@ export function StageMapPage() {
           openEdit(); setListing(true); return;
         }
         saveMap({ ...live, operatorByCode: { ...live.operatorByCode, [selectedOp.code]: { ...live.operatorByCode?.[selectedOp.code], online: !updated.online } } });
-        msg.success(updated.online ? "已下线（本地）" : "已上线，可以在工作流编排中使用");
+        msg.success(updated.online ? "已下线（本地）" : operatorOnlineMessage);
       }
     } catch { msg.error("保存失败，请检查本地存储后重试"); }
   };
@@ -366,8 +391,7 @@ export function StageMapPage() {
           <span className={styles.offlineFilter}>仅看可下线<Switch aria-label="仅看可下线" size="small" checked={offlineOnly} onChange={setOfflineOnly} /></span>
         </div>
       </div><div className={styles.list}>
-        {!flowMode ? filteredOperators.map(op => <Tooltip key={op.id} title={op.description || undefined} placement="bottomLeft" trigger={["hover", "focus"]} classNames={{ root: styles.descriptionTooltip }}>
-          <button type="button" className={styles.listItem + (op.id === selectedOp?.id ? " " + styles.selectedItem : "")}
+        {!flowMode ? filteredOperators.map(op => <button key={op.id} type="button" className={styles.listItem + (op.id === selectedOp?.id ? " " + styles.selectedItem : "")}
             data-operator-code={op.code} aria-pressed={op.id === selectedOp?.id} onClick={() => selectItem(String(op.id))}>
             <span className={styles.itemIcon} aria-hidden="true"><Layers size={16} /></span>
             <span className={styles.itemBody}>
@@ -377,16 +401,15 @@ export function StageMapPage() {
                 </span>
                 {op.calls30d > 0 && <span className={styles.callStat} aria-label={`近 ${days} 天调用量 ${metric(op)} 次`}>{metric(op)} 次</span>}
               </span>
-              <span className={styles.itemDescription}>{op.description || "暂无简介"}</span>
+              {listDescription("operator-" + op.id, op.description)}
             </span>
           </button>
-        </Tooltip>) : filteredFlows.map(flow => {
+        ) : filteredFlows.map(flow => {
           const published = flow.status === "published";
           const identity = published ? publishedFlowId(flow) : flow.id;
           const revision = published && !flow.legacy ? workflowVersionLabel(identity) : "";
           const favorite = published && favorites.includes(identity);
-          return <Tooltip key={identity} title={flow.description || undefined} placement="bottomLeft" trigger={["hover", "focus"]} classNames={{ root: styles.descriptionTooltip }}>
-            <button type="button" className={styles.listItem + (flow.id === selectedFlow?.id ? " " + styles.selectedItem : "")}
+          return <button key={identity} type="button" className={styles.listItem + (flow.id === selectedFlow?.id ? " " + styles.selectedItem : "")}
               data-workflow-version={published ? identity : undefined} aria-pressed={flow.id === selectedFlow?.id} onClick={() => selectItem(identity)}>
               <span className={styles.itemIcon + " " + styles.flowItemIcon} aria-hidden="true"><Workflow size={16} /></span>
               <span className={styles.itemBody}>
@@ -397,10 +420,9 @@ export function StageMapPage() {
                   </span>
                   <FlowStatus flow={flow} state={flowState(flow)} />
                 </span>
-                <span className={styles.itemDescription}>{flow.description || "暂无简介"}</span>
+                {listDescription("flow-" + identity, flow.description)}
               </span>
-            </button>
-          </Tooltip>;
+            </button>;
         })}
         {(flowMode ? filteredFlows : filteredOperators).length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={"没有匹配的" + (flowMode ? "工作流" : "算子")} />}
       </div></aside>
@@ -408,7 +430,7 @@ export function StageMapPage() {
         <div className={styles.detailOverview}><div className={styles.detailHeader}>
           <span className={styles.detailIcon + " " + (flowMode ? styles.flowDetailIcon : "")}>{flowMode ? <Workflow size={24} /> : <Layers size={24} />}</span>
           <div className={styles.detailTitleWrap}>
-            <div className={styles.kicker}>{flowMode ? "FLOW / 工作流" : "HANDLER / 算子"}
+            <div className={styles.kicker}>{flowMode ? "工作流" : "算子"}
               {activeFlow ? <FlowStatus flow={activeFlow} state={catalogueState} />
                 : <Status label={online ? "已上线" : neverListed ? "未上线" : "已下线"} online={online} />}
             </div>
@@ -423,17 +445,22 @@ export function StageMapPage() {
             ? <Button aria-label="上线" icon={<PoweroffOutlined />} onClick={changeOnline}>上线</Button>
             : <Popconfirm title={"确认" + (online ? "下线" : "上线") + (flowMode ? "工作流" : "算子") + "？"}
               description={flowMode ? online ? "下线后将移出编排复用目录，仍可用于创建批次。" : "上线后可在编排中作为 Flow 复用。"
-                : online ? "移出新编排候选。已发布工作流及其批次可继续使用。" : "上线后可在工作流编排中使用。"}
+                : !composeRestriction
+                  ? online ? "下线后，新工作流无法添加此算子。已发布工作流及其批次可继续使用。" : "上线后可将此算子添加到工作流。"
+                  : online ? "下线后，此算子在地图中显示为已下线。" : "上线后，此算子在地图中显示为已上线。"}
               onConfirm={changeOnline} okText="确认" cancelText="取消">
               <Button aria-label={online ? "下线" : "上线"} icon={<PoweroffOutlined />}>{online ? "下线" : "上线"}</Button>
             </Popconfirm>)}
-          {!flowMode && selectedOp?.online && (composeAvailable
-            ? <Button type="primary" onClick={() => setCompose({ code: selectedOp.code, name: selectedOp.name })}>去编排</Button>
-            : <Tooltip title="此算子暂无编排节点定义"><span><Button disabled>暂不可编排</Button></span></Tooltip>)}
+          {!flowMode && selectedOp?.online && !composeRestriction &&
+            <Button type="primary" onClick={() => {
+              const query = new URLSearchParams({ draft: 'new-' + crypto.randomUUID(), operator: selectedOp.code, from: 'operator-map', mapId: String(selectedOp.id) });
+              router.push("/hawk/pipeline/editor?" + query);
+            }}>去编排</Button>}
           {activeFlow?.status === "published" &&
             <Button icon={selectedFavorite ? <StarFilled className={styles.favorite} /> : <StarOutlined />}
               aria-label={selectedFavorite ? "取消收藏" : "收藏"} aria-pressed={!!selectedFavorite} onClick={toggleFavorite}>{selectedFavorite ? "取消收藏" : "收藏"}</Button>}
         </div>
+        {!flowMode && composeRestriction && <p className={styles.composeNote}>{composeRestriction}。</p>}
         </div>
         {!flowMode && selectedOp?.code === PREVIEW_OPERATOR && searchParams.get("operatorDemo") === "map" &&
           <p className={styles.demoLink}><a href={publicAsset(OPERATOR_EDITOR_PATH)}>查看编排候选演示</a></p>}
@@ -441,7 +468,7 @@ export function StageMapPage() {
           { key: "basic", label: "基础配置", children: <>
             <section className={styles.section}>
               <h4 className={styles.fieldsHeading}>QPS 与并发</h4>
-              {activeFlow ? <WorkflowRates steps={steps} /> : <OperatorRates fields={operatorRateFields} />}
+              {activeFlow ? <WorkflowRates steps={steps} /> : <OperatorRates fields={operatorRateFields} defaults={selectedOp?.rateDefaults} />}
             </section>
             <section className={styles.section}>
               <h4 className={styles.fieldsHeading}>输入字段</h4>
@@ -502,8 +529,6 @@ export function StageMapPage() {
       {!flowMode ? <><div className={styles.formGrid}><Form.Item name="tags" label="领域" rules={[{ required: listing, message: "请选择领域" }]}><Select mode="tags" options={domains.map(value => ({ value, label: value }))} /></Form.Item><Form.Item name="category" label="行为类别" rules={[{ required: listing, message: "请选择行为类别" }]}><Select options={OPERATOR_FILTERS.slice(1).map(value => ({ value, label: value }))} /></Form.Item></div><Form.Item name="usage" label="适合用于"><Input.TextArea placeholder="请输入适合用于的场景" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item><Form.Item name="prerequisite" label="使用前提"><Input.TextArea placeholder="请输入使用前提" autoSize={{ minRows: 1, maxRows: 3 }} /></Form.Item><Form.Item name="risks" label="风险说明 每行一条"><Input.TextArea rows={3} /></Form.Item></> : <Form.Item name="usage" label="服务场景"><Input.TextArea placeholder="请输入服务场景" rows={3} /></Form.Item>}
     </Form>
   </Modal>
-  <WorkflowCreateDialog open={!!compose} operator={compose} onClose={() => setCompose(undefined)}
-    onCreated={id => router.push("/hawk/pipeline/editor?draft=" + encodeURIComponent(id))} />
   <Modal title="上线工作流" open={!!listingFlow} onCancel={() => setListingFlow(undefined)}
     onOk={() => void saveFlowListing()} okText="确认上线" cancelText="取消"
     forceRender confirmLoading={listingSaving} cancelButtonProps={{ disabled: listingSaving }}

@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  createNode, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules, isRateField,
+  createNode, DEFAULT_STAGE_CONCURRENCY, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules, isRateField,
   type FieldDirection, type FieldMapping, type FieldRow, type OperatorField,
   type WorkflowNodeData, type WorkflowConfigValue,
 } from "@/app/lib/workflow";
@@ -29,7 +29,7 @@ import { FloatingDock } from "@/components/ui/floating-dock";
 import { SourcePicker } from "./source-picker";
 import { configuredFields, declaredFieldRows, draftInputRows, fieldListConfigKey, fieldRowError, fieldsFromRows, nodeFieldRows } from "./field-rows";
 import { BasicLibrary } from './basic-library';
-import { blockedOnlineNodes, DEMO_FLOW, PREVIEW_OPERATOR, readCurrentOperatorMap, type PublicationGraph } from '../../../src/lib/operator-publication';
+import { blockedOnlineNodes, DEMO_FLOW, PREVIEW_OPERATOR, operatorComposeRestriction, operatorIsOnline, readCurrentOperatorMap, type PublicationGraph } from '../../../src/lib/operator-publication';
 import { capabilityIsOnline, localFlowDefinition, resolveWorkflowReference, useListedLocalCandidates, useOperatorMap } from './operator-availability';
 import { LocalPublish } from './local-publish';
 import { publicationSegments, trialSegment, isSplitOperator } from './local-publish-model';
@@ -91,7 +91,7 @@ const modelNames: Record<string, string> = {
   "demo.ai-platform.gemini": "Gemini", "demo.ai-platform.deepseek": "DeepSeek",
   "demo.ai-platform.qwen_tmp1": "Qwen", "demo.ai-platform.seedream.img2img": "Seedream",
 };
-const runtimeDefaults = { 超时时间: 600, 阶段并发: 128 };
+const runtimeDefaults = { 超时时间: 600 };
 const isFieldList = (key: string) => /^(输入字段|输出字段|工作流输入字段)$/.test(key);
 const defaultOutputShape: OutputShapeField[] = [
   { key: "title", type: "String", required: true, description: "视频标题" },
@@ -391,7 +391,7 @@ function ValidationReview({ nodes, edges, issues, onFocus, onRun, onAnalyze, onT
 function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const [entry] = useState(() => {
     const query = new URLSearchParams(window.location.search);
-    return { id: query.get('draft') ?? 'p-101', title: query.get('title') ?? '视频内容标注' };
+    return { id: query.get('draft') ?? 'p-101', title: query.get('title') ?? '视频内容标注', seed: query.get('seedOperator') };
   });
   const [initial] = useState(() => {
     if (lean) {
@@ -406,6 +406,12 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (lean && entry.id !== 'p-101') {
       const start = makeNode('control.start', 'start', 60, 180, { label: '开始' });
       start.data.config['工作流输入字段'] = '[]';
+      const seed = entry.seed && getOperator(entry.seed);
+      if (seed && seed.kind === 'handler' && !operatorComposeRestriction(seed.id) && operatorIsOnline(seed.id, readCurrentOperatorMap())) {
+        const node = makeNode(seed.id, 'seed', 300, 180);
+        const end = makeNode('control.result', 'end', 540, 180, { label: '结束' });
+        return { nodes: [start, node, end], edges: [] };
+      }
       const end = makeNode('control.result', 'end', 410, 180, { label: '结束' });
       return { nodes: [start, end], edges: [makeEdge('start', 'end')] };
     }
@@ -475,7 +481,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const [lastRepair, setLastRepair] = useState<{ plan: ConfigurationPlan; revision: number } | null>(null);
   const [threeColumns, setThreeColumns] = useState(false);
   const [revision, setRevision] = useState(() => (initial as Snapshot & { revision?: number }).revision ?? 1);
-  const [saved, setSaved] = useState(true);
+  const [saved, setSaved] = useState(!entry.seed);
   const [canvasMode, setCanvasMode] = useState<"pan" | "select">("pan");
   const [notice, setNotice] = useState("");
   const [publishOpen, setPublishOpen] = useState(false);
@@ -981,6 +987,10 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
         const differs = JSON.stringify(prepared.nodes) !== JSON.stringify(nodes);
         localStorage.setItem(`annotation-demo.graph.${entry.id}`, JSON.stringify({ nodes: prepared.nodes, edges, revision: revision + (differs ? 1 : 0) }));
         if (differs) { capture(); setNodes(prepared.nodes); changed(); if (selectedId) choose(selectedId, prepared.nodes); }
+        if (entry.seed) {
+          window.parent.postMessage({ type: "hawk:assign-project" }, window.location.origin);
+          return false;
+        }
       }
       setSaved(true); setNotice('草稿已保存到本机'); return true;
     } catch { setNotice('草稿保存失败，请检查浏览器存储空间'); return false; }
@@ -1062,7 +1072,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
         <label htmlFor={`p2-field-${key}`}>{key}</label>
         <Input id={`p2-field-${key}`} type="number" min={1} step={1} readOnly={draft.readOnly}
           placeholder="沿用算子预设"
-          value={String(draft.config[key] ?? (key === "阶段并发" ? runtimeDefaults.阶段并发 : ""))}
+          value={String(draft.config[key] ?? (key === "阶段并发" ? DEFAULT_STAGE_CONCURRENCY : ""))}
           onChange={(event) => config(key, event.target.value === "" ? "" : Number(event.target.value))} />
       </div>)}
     </section>;
