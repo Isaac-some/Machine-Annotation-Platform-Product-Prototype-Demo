@@ -27,6 +27,7 @@ import {
 } from "@/app/lib/workflow";
 import { FloatingDock } from "@/components/ui/floating-dock";
 import { SourcePicker } from "./source-picker";
+import { fixedInputValue, supportsFixedInput } from "./fixed-input";
 import { configuredFields, declaredFieldRows, draftInputRows, fieldListConfigKey, fieldRowError, fieldsFromRows, nodeFieldRows } from "./field-rows";
 import { BasicLibrary } from './basic-library';
 import { blockedOnlineNodes, DEMO_FLOW, PREVIEW_OPERATOR, operatorComposeRestriction, operatorIsOnline, readCurrentOperatorMap, type PublicationGraph } from '../../../src/lib/operator-publication';
@@ -191,14 +192,17 @@ function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[
     if (n.data.operatorId !== "control.start" && !reachable.has(n.id)) issues.push({ nodeId: n.id, message: "尚未连接到开始节点" });
     if (n.data.kind !== "result" && !reachesEnd(n.id)) issues.push({ nodeId: n.id, message: "线路尚未连接到结束节点" });
     const upstream = upstreamOf(n.id, nodes, edges);
-    inputFields(n.data).filter((f) => f.required && !f.system).forEach((f) => {
+    inputFields(n.data).filter((f) => !f.system && (f.required || n.data.mappings[f.key]?.sourceType === "fixed")).forEach((f) => {
       const m = n.data.mappings[f.key];
       if (!m) {
         issues.push({ nodeId: n.id, field: f.key, message: `请校验补齐工作流输入，或为 ${f.key} 选择上游输出` });
         return;
       }
       if (m.sourceType === "parameter") { issues.push({ nodeId: n.id, field: f.key, message: `请校验，将 ${f.key} 补齐到工作流输入` }); return; }
-      if (m.sourceType === "fixed") { issues.push({ nodeId: n.id, field: f.key, message: `${f.key} 需要映射字段来源，请选择上游输出或工作流输入` }); return; }
+      if (m.sourceType === "fixed") {
+        if (fixedInputValue(f, m.value) === undefined) issues.push({ nodeId: n.id, field: f.key, message: `请为 ${f.key} 填写有效的固定值` });
+        return;
+      }
       if (m.sourceType === "upstream") {
         const source = upstream.find((s) => s.id === m.sourceNodeId);
         const field = source && availableOutputFields(source.id, nodes, edges).find((x) => x.key === m.sourceField);
@@ -207,7 +211,7 @@ function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[
         else if (!fieldsCompatible(resolvedField, f)) issues.push({ nodeId: n.id, field: f.key, message: `${f.key} 与来源的类型或结构不匹配，请显式转换` });
       }
     });
-    for (const [key, value] of Object.entries({ ...n.data.config, ...Object.fromEntries(Object.entries(n.data.mappings).filter(([, mapping]) => mapping.sourceType === "fixed").map(([key, mapping]) => [key, mapping.value])) })) {
+    for (const [key, value] of Object.entries(n.data.config)) {
       if (typeof value !== "string" || key === "AI输出结构") continue;
       for (const token of value.match(referencePattern) ?? []) {
         const ctx = referenceContext(nodes, 1);
@@ -679,8 +683,11 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     }
     if (value === "workflow-input") { updateDraft((d) => ({ ...d, mappings: { ...d.mappings, [key]: { sourceType: "parameter", value: key } } })); return; }
     const [sourceId, ...rest] = value.split("|");
-    const m: FieldMapping = sourceId === "fixed" ? { sourceType: "fixed", value: "" } : { sourceType: "upstream", sourceNodeId: sourceId, sourceField: rest.join("|") };
+    const m: FieldMapping = value === "fixed"
+      ? draft?.mappings[key]?.sourceType === "fixed" ? draft.mappings[key] : { sourceType: "fixed", value: "" }
+      : { sourceType: "upstream", sourceNodeId: sourceId, sourceField: rest.join("|") };
     updateDraft((d) => ({ ...d, mappings: { ...d.mappings, [key]: m } }));
+    if (value === "fixed") requestAnimationFrame(() => document.getElementById(`p2-field-${key}-fixed`)?.focus());
   };
   const openLibrary = useCallback((ctx: { source?: string; edge?: string } | null = null) => {
     setLibraryMode("operator"); setLibraryQuery(''); setLibrary(true); setExpandedDock(false); setAddContext(ctx); setThreeColumns(false);
@@ -1164,6 +1171,15 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       <button type="button" aria-current={inspectorTab === "advanced" ? "page" : undefined} onClick={() => setInspectorTab("advanced")}>高级配置</button>
     </nav>;
 
+    const renderFixedInput = (field: OperatorField, value: string | undefined, onChange: (value: string) => void) => {
+      const id = `p2-field-${field.key}-fixed`;
+      return <div className="p2-config-block">
+        <label htmlFor={id}>固定值 · {field.key}</label>
+        {field.type === "Boolean" ? <select id={id} value={value ?? ""} onChange={event => onChange(event.target.value)}>
+          <option value="">请选择</option><option value="true">true</option><option value="false">false</option>
+        </select> : <Input id={id} value={value ?? ""} onChange={event => onChange(event.target.value)} />}
+      </div>;
+    };
     const renderLeanFields = (direction: FieldDirection, label: string, derived?: OperatorField[]) => {
       const flow = getFlow(draft);
       const operatorId = (direction === "inputs" ? flow?.nodes[0] : flow?.nodes.at(-1))?.operatorId;
@@ -1186,6 +1202,9 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
           const binding = row.draftBinding;
           const canEdit = editable && !row.definition?.system;
           const canMap = direction === "inputs" && field && !field.system && !draft.readOnly && !draft.flowId;
+          const canUseFixed = Boolean(canMap && !rowkey && supportsFixedInput(field));
+          const setBinding = (draftBinding: FieldMapping) => setRows(rows.map((item, position) =>
+            position === index ? { ...item, draftBinding } : item));
           const sourceValue = binding?.sourceType === "upstream" ? `${binding.sourceNodeId}|${binding.sourceField}`
             : binding?.sourceType === "parameter" ? "workflow-input" : binding?.sourceType === "fixed" ? "fixed" : "";
           const options = canMap ? sources
@@ -1211,16 +1230,18 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
                 <button type="button" className="p2-copy-field" title="问 Diagnoser" aria-label={`问 Diagnoser · ${label} ${row.key}`} onClick={() => openDiagnosis("draft", { nodeId: selectedId, field: { direction, path: row.key } })}><Bot size={14} /></button>
               </>}
               {canMap && <SourcePicker id={`p2-map-${index}`} field={row.key} value={sourceValue} options={options}
-                allowFixed={false} onPreview={setPreviewSource} onChange={value => {
+                allowFixed={canUseFixed} onPreview={setPreviewSource} onChange={value => {
+                  if (value === "fixed") {
+                    if (binding?.sourceType !== "fixed") setBinding({ sourceType: "fixed", value: "" });
+                    requestAnimationFrame(() => document.getElementById(`p2-field-${row.key}-fixed`)?.focus());
+                    return;
+                  }
                   if (value === "workflow-input") {
-                    setRows(rows.map((item, position) => position === index
-                      ? { ...item, draftBinding: { sourceType: "parameter", value: row.key } } : item));
+                    setBinding({ sourceType: "parameter", value: row.key });
                     return;
                   }
                   const option = options.find(item => item.value === value);
-                  if (option) setRows(rows.map((item, position) => position === index ? {
-                    ...item, draftBinding: { sourceType: "upstream", sourceNodeId: option.nodeId, sourceField: option.field },
-                  } : item));
+                  if (option) setBinding({ sourceType: "upstream", sourceNodeId: option.nodeId, sourceField: option.field });
                 }} />}
               {canEdit && <button type="button" className="p2-field-delete" aria-label={`删除${label} ${row.key || index + 1}`}
                 onClick={() => setRows(rows.filter((_, position) => position !== index))}><Trash2 size={14} /></button>}
@@ -1229,7 +1250,9 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
             {binding?.sourceType === "upstream" && <small className={source?.compatible || draft.readOnly ? "p2-field-source" : "p2-field-source p2-error"}>
               {sourceNode?.data.label ?? binding.sourceNodeId} · 输出 {binding.sourceField}{!source?.compatible && !draft.readOnly && " · 请重新映射"}
             </small>}
-            {binding?.sourceType === "fixed" && <small className="p2-field-source">固定值 · {binding.value || "未填写"}</small>}
+            {binding?.sourceType === "fixed" && (field && canUseFixed
+              ? renderFixedInput(field, binding.value, value => setBinding({ sourceType: "fixed", value }))
+              : <small className="p2-field-source">固定值 · {binding.value || "未填写"}</small>)}
             {direction === "inputs" && field && !field.system && (binding?.sourceType === "parameter" || !binding && field.required)
               && <small className="p2-field-source">待校验后追加到开始节点</small>}
           </div>;
@@ -1307,7 +1330,14 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
             const available = sourceNodes.flatMap((n) => availableOutputFields(n.id, displayNodes, edges).map((o) => ({ node: n, field: o, value: `${n.id}|${o.key}` })));
             const valid = available.some((a) => a.value === value);
             const sourceName = sourceNodes.find((node) => node.id === m?.sourceNodeId)?.data.label;
-            return <div className="p2-binding" key={f.key}><label htmlFor={`p2-field-${f.key}`}>{f.key}{f.required && <em>*</em>}{f.type !== "String" && <small>{f.type}{f.cardinality === "many" ? "[]" : ""}</small>}</label>{m?.sourceType === "upstream" && <div className={`p2-binding-current ${valid ? "" : "invalid"}`}><strong>{sourceName ?? "来源已失效"}</strong><span>输出 <code>{m.sourceField}</code></span><ChevronRight size={14} /><span>输入 <code>{f.key}</code></span></div>}<SourcePicker allowFixed={false} id={`p2-field-${f.key}`} value={value} disabled={draft.readOnly} options={[...available.map((a) => ({ value: a.value, nodeId: a.node.id, nodeLabel: a.node.data.label, field: a.field.key, type: a.field.type, compatible: fieldsCompatible(a.field, f) })), { value: "workflow-input", nodeId: nodes.find((node) => node.data.operatorId === "control.start")?.id ?? "start", nodeLabel: "工作流输入（开始节点）", field: f.key, type: f.type, compatible: true }]} onChange={(value) => map(f.key, value)} onPreview={setPreviewSource} />{missing.find((i) => i.field === f.key) && <small className="p2-error">{missing.find((i) => i.field === f.key)?.message}</small>}</div>;
+            const canUseFixed = !draft.flowId && draft.operatorId !== "control.rowkey" && supportsFixedInput(f);
+            return <div className="p2-binding" key={f.key}><label htmlFor={`p2-field-${f.key}`}>{f.key}{f.required && <em>*</em>}{f.type !== "String" && <small>{f.type}{f.cardinality === "many" ? "[]" : ""}</small>}</label>{m?.sourceType === "upstream" && <div className={`p2-binding-current ${valid ? "" : "invalid"}`}><strong>{sourceName ?? "来源已失效"}</strong><span>输出 <code>{m.sourceField}</code></span><ChevronRight size={14} /><span>输入 <code>{f.key}</code></span></div>}<SourcePicker allowFixed={canUseFixed} id={`p2-field-${f.key}`} value={value} disabled={draft.readOnly} options={[...available.map((a) => ({ value: a.value, nodeId: a.node.id, nodeLabel: a.node.data.label, field: a.field.key, type: a.field.type, compatible: fieldsCompatible(a.field, f) })), { value: "workflow-input", nodeId: nodes.find((node) => node.data.operatorId === "control.start")?.id ?? "start", nodeLabel: "工作流输入（开始节点）", field: f.key, type: f.type, compatible: true }]} onChange={(value) => map(f.key, value)} onPreview={setPreviewSource} />
+              {m?.sourceType === "fixed" && (canUseFixed && !draft.readOnly
+                ? renderFixedInput(f, m.value, value => updateDraft(data => ({
+                  ...data, mappings: { ...data.mappings, [f.key]: { sourceType: "fixed", value } },
+                })))
+                : <small className="p2-field-source">固定值 · {m.value || "未填写"}</small>)}
+              {missing.find((i) => i.field === f.key) && <small className="p2-error">{missing.find((i) => i.field === f.key)?.message}</small>}</div>;
           })}</>}
         </section>
         {draft.operatorId === "control.result" ? <section><h3>流程交付字段</h3><p className="p2-field-help">取消选择只会从流程最终结果中移除字段，不会删除节点产出；之后可重新勾选。</p><div className="p2-delivery-list">{deliveryFields.map(({ node, field, value }) => <label key={value}><input type="checkbox" checked={configuredDelivery.includes(value)} onChange={(event) => setDelivery(value, event.target.checked)} /><span><strong>{node.data.label}<span className="p2-source-divider">输出</span><code>{field.key}</code></strong><small>{field.type}</small></span></label>)}{configuredDelivery.filter((value) => !deliveryFields.some((option) => option.value === value)).map((value) => <label className="invalid" key={value}><input type="checkbox" checked onChange={() => setDelivery(value, false)} /><span><strong>来源已失效 · {value.split("|").slice(1).join("|")}</strong><small>移除失效交付引用</small></span></label>)}{deliveryFields.length === 0 && <small>上游还没有可交付字段。</small>}</div></section> : draft.purpose === "understanding" ? null : <section><h3>输出字段</h3><div className="p2-field-tags output">{outputFields(draft).length ? outputFields(draft).map((field) => <span key={field.key}>{fieldCopyButton(selectedId!, "outputs", field.key)}</span>) : <small>按实际配置产生输出</small>}</div></section>}

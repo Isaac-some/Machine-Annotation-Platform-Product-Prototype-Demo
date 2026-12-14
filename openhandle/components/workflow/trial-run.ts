@@ -1,5 +1,6 @@
 import type { OperatorField, WorkflowConfigValue, FieldMapping } from "@/app/lib/workflow";
 import type { OutputShapeField } from "./output-schema";
+import { fixedInputValue } from "./fixed-input";
 import { workflowOutputNodes } from './workflow-outputs';
 
 /** Local demonstration records. No model, storage or execution service is called. */
@@ -125,7 +126,11 @@ export function simulateTrial(nodes: TrialNode[], edges: { source: string; targe
         for (const field of node.inputs) {
           const binding = node.mappings[field.key];
           const value = binding?.sourceType === "upstream" ? trialValueAt(records[binding.sourceNodeId!]?.outputs, binding.sourceField!)
-            : binding?.sourceType === "fixed" ? binding.value : binding?.sourceType === "parameter" ? sample.values[field.key] : undefined;
+            : binding?.sourceType === "fixed" ? fixedInputValue(field, binding.value) : binding?.sourceType === "parameter" ? sample.values[field.key] : undefined;
+          if (binding?.sourceType === "fixed" && value === undefined) {
+            record.issueField = field.key;
+            throw new Error(`请为 ${field.key} 填写有效的固定值`);
+          }
           if (value === undefined && field.required && !field.system) throw new Error(`输入 ${field.key} 尚无本轮数据，请核对资源与映射`);
           if (value !== undefined) {
             record.inputs[field.key] = value;

@@ -18,6 +18,35 @@ function graph() {
 const edges = [{ source: "start", target: "transfer" }, { source: "transfer", target: "ai" }, { source: "ai", target: "end" }];
 
 describe("snapshot-bound local trial records", () => {
+  it("uses a fixed input instead of the sample and records the effective value and source", () => {
+    const nodes = graph();
+    nodes[0].outputs = [];
+    nodes[1].mappings.vid = { sourceType: "fixed", value: "test_fixed_vid" };
+    const { records } = simulateTrial(nodes, edges, sample);
+    expect(records.transfer).toMatchObject({
+      status: "succeeded",
+      inputs: { vid: "test_fixed_vid" },
+      inputSources: { vid: { sourceType: "fixed", value: "test_fixed_vid" } },
+    });
+    expect(records.transfer.outputs?.tos_path).toContain("test_fixed_vid");
+  });
+
+  it("preserves typed false and zero inputs and reports invalid fixed values", () => {
+    const transfer = graph()[1];
+    transfer.inputs = [...transfer.inputs,
+      { key: "test_flag", type: "Boolean", cardinality: "one", semanticType: "field.generic" },
+      { key: "test_count", type: "Int", cardinality: "one", semanticType: "field.generic" },
+    ];
+    transfer.mappings = {
+      vid: { sourceType: "fixed", value: "test_fixed_vid" },
+      test_flag: { sourceType: "fixed", value: "false" },
+      test_count: { sourceType: "fixed", value: "0" },
+    };
+    expect(simulateTrial([transfer], [], sample).records.transfer.inputs).toMatchObject({ test_flag: false, test_count: 0 });
+    transfer.mappings.test_count.value = "1.5";
+    expect(simulateTrial([transfer], [], sample).records.transfer).toMatchObject({ status: "failed", issueField: "test_count" });
+  });
+
   it('generates stable per-file rowkeys and preserves the resource path', () => {
     const generator = node('key', 'control.rowkey', { mappings: { tos_path: { sourceType: 'parameter' } } });
     const run = (path: unknown) => simulateTrial([generator], [], { ...sample, values: { tos_path: path, rowkey: 'parent' } }).records.key;
