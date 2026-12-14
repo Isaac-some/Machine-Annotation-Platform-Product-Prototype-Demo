@@ -68,12 +68,13 @@ type PhaseData = WorkflowNodeData & {
   readOnly?: boolean;
   issue?: string;
   sourcePreview?: boolean; ignored?: boolean; handoffNeighbor?: boolean;
+  handoffInputs?: { edgeId: string; sourceLabel: string; status: string; open: () => void }[];
   onAdd?: (id: string) => void;
   onReference?: (id: string) => void;
   onExpand?: (id: string) => void;
 };
 type PhaseNode = Node<PhaseData, "phase2" | "phase2group">;
-type PhaseEdge = Edge<{ onInsert?: (id: string) => void; mappingFields?: { key: string; label: string }[]; onMap?: (field: string) => void; trialHandoff?: TrialHandoffConfig; handoffStatus?: string; onHandoff?: () => void }, "phase2">;
+type PhaseEdge = Edge<{ onInsert?: (id: string) => void; mappingFields?: { key: string; label: string }[]; onMap?: (field: string) => void; trialHandoff?: TrialHandoffConfig }, "phase2">;
 type Issue = { nodeId: string; edgeId?: string; field?: string; primaryKey?: boolean; message: string };
 type Run = TrialRetention & {
   id: string; sequence?: number; scope?: string; groupIndex?: number; failures: Issue[]; sample: TrialSample; records: Record<string, NodeTrialRecord>;
@@ -304,6 +305,14 @@ function CompactNode({ id, data, selected }: NodeProps<PhaseNode>) {
   const terminal = data.operatorId === "control.start" || data.kind === "result";
   const branches = data.operatorId === "phase2.ratio" ? Array.from({ length: Number(data.config["分支数"] ?? 2) }, (_, i) => ({ id: `branch-${i}`, label: `${data.config[`分支${i + 1}比例`] ?? 0}%` })) : getOperatorRoutes(data.operatorId, data.config);
   return <div className={`p2-node ${selected ? "is-selected" : ""} ${terminal ? "is-terminal" : ""} ${data.flowId ? "is-flow" : ""} ${data.issue ? "is-error" : ""} ${data.sourcePreview ? "is-source-preview" : ""} ${data.handoffNeighbor ? "is-handoff-neighbor" : ""}`}>
+    {!!data.handoffInputs?.length && <div className="p2-node-handoffs">{data.handoffInputs.map(({ edgeId, sourceLabel, status, open }) => {
+      const description = `输入接续 · ${sourceLabel} → ${data.label} · ${status}`;
+      return <button key={edgeId} type="button" className={`p2-node-handoff nodrag nopan ${status === "已配置" ? "is-configured" : ""}`} aria-label={description} title={description} onClick={(event) => { event.stopPropagation(); open(); }}>
+        <GitBranch size={13} aria-hidden="true" />
+        <span>输入接续{data.handoffInputs!.length > 1 ? ` · ${sourceLabel}` : ""}</span>
+        <span aria-hidden="true" className="p2-node-handoff-dot" />
+      </button>;
+    })}</div>}
     {data.onReference && <button className="p2-node-reference" aria-label={`问 Diagnoser · ${data.label}`} title="问 Diagnoser" onClick={(event) => { event.stopPropagation(); data.onReference?.(id); }}><MessageSquarePlus size={14} /></button>}
     <div className="p2-node-body" style={branches.length > 2 ? { height: Math.max(76, branches.length * 24 + 16) } : undefined} aria-label={`${data.label}${data.issue ? `，${data.issue}` : ""}`}>
       {data.operatorId !== "control.start" && <Handle type="target" position={Position.Left} className="p2-handle" />}
@@ -328,7 +337,6 @@ function InsertEdge(props: EdgeProps<PhaseEdge>) {
   const [path, x, y] = getBezierPath(props);
   const mappingFields = props.data?.mappingFields ?? [];
   return <><BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={{ stroke: props.selected ? "#168bff" : "#a5adb7", strokeWidth: props.selected ? 2 : 1.7 }} /><EdgeLabelRenderer>
-    {props.data?.handoffStatus && <button type="button" className={`p2-edge-handoff nodrag nopan ${props.data.handoffStatus === '已配置' ? 'configured' : 'warning'}`} style={{ transform: `translate(-50%, -50%) translate(${x}px,${y - 29}px)` }} aria-label={`输入接续 · ${props.data.handoffStatus}`} onClick={event => { event.stopPropagation(); props.data?.onHandoff?.(); }}><GitBranch size={13} />输入接续 · {props.data.handoffStatus}</button>}
     {mappingFields.length ? <button className="p2-edge-mapping nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${x}px,${y - 27}px)` }} title={mappingFields.map((field) => field.label).join("\n")} aria-label={`字段映射 · ${mappingFields.length} 项，点击查看第一项`} onClick={(event) => { event.stopPropagation(); props.data?.onMap?.(mappingFields[0].key); }}><GitBranch size={12} />字段映射 · {mappingFields.length}</button> : null}
     {props.data?.onInsert && <button className={`p2-edge-plus nodrag nopan ${props.selected ? "selected" : ""}`} tabIndex={props.selected ? 0 : -1} aria-hidden={!props.selected} style={{ transform: `translate(-50%, -50%) translate(${x}px,${y}px)` }} aria-label="在线路中插入节点" onClick={(event) => { event.stopPropagation(); props.data?.onInsert?.(props.id); }}><Plus size={12} /></button>}
   </EdgeLabelRenderer></>;
@@ -1109,13 +1117,23 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (saveLocalDraft()) { setPublishPurpose(purpose); setPublishOpen(true); }
   };
   const trialNodeIds = trialGraph ? new Set(trialGraph.nodes.map(node => node.id)) : undefined;
-  const keyedNodes = nodes.map((n) => ({ ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onReference: n.id === selectedId ? referenceNode : undefined, onExpand: expandFlow } }));
+  const handoffInputs = new Map<string, NonNullable<PhaseData["handoffInputs"]>>();
+  for (const boundary of boundaries) {
+    const config = effectiveHandoff({ nodes, edges }, boundary);
+    const sample = trialScope?.index === boundary.groupIndex ? trialSample : undefined;
+    const status = !config.primaryKey ? "待配置" : boundaryIssues({ nodes, edges }, boundary, sample).length ? "需修正" : "已配置";
+    const input = {
+      edgeId: boundary.edgeId, status,
+      sourceLabel: nodes.find((node) => node.id === boundary.sourceNodeId)?.data.label ?? boundary.sourceNodeId,
+      open: () => openEdge(boundary.edgeId),
+    };
+    handoffInputs.set(boundary.targetNodeId, [...(handoffInputs.get(boundary.targetNodeId) ?? []), input]);
+  }
+  const keyedNodes = nodes.map((n) => ({ ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffInputs: handoffInputs.get(n.id), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onReference: n.id === selectedId ? referenceNode : undefined, onExpand: expandFlow } }));
   const keyedEdges = edges.map((e) => {
     const target = nodes.find((node) => node.id === e.target);
     const mappingFields = target && !lean ? Object.entries(target.data.mappings).filter(([, binding]) => binding.sourceType === "upstream" && binding.sourceNodeId === e.source).map(([key, binding]) => ({ key, label: `${nodes.find((node) => node.id === binding.sourceNodeId)?.data.label ?? "来源已失效"} · 输出字段 ${binding.sourceField} → 输入 ${key}` })) : [];
-    const handoffBoundary = boundaries.find(boundary => boundary.edgeId === e.id);
-    const handoffStatus = handoffBoundary ? !effectiveHandoff({ nodes, edges }, handoffBoundary).primaryKey ? '待配置' : boundaryIssues({ nodes, edges }, handoffBoundary, trialScope?.index === handoffBoundary.groupIndex ? trialSample : undefined).length ? '需修正' : '已配置' : undefined;
-    return { ...e, className: previewSource && e.source === previewSource && e.target === selectedId ? "p2-source-edge" : "", data: { ...e.data, handoffStatus, onHandoff: () => openEdge(e.id), mappingFields, onMap: (field: string) => focusNode(e.target, field), onInsert: target?.data.readOnly ? undefined : (id: string) => openLibrary({ edge: id }) } };
+    return { ...e, className: previewSource && e.source === previewSource && e.target === selectedId ? "p2-source-edge" : "", data: { ...e.data, mappingFields, onMap: (field: string) => focusNode(e.target, field), onInsert: target?.data.readOnly ? undefined : (id: string) => openLibrary({ edge: id }) } };
   });
 
   const renderConfigField = (f: { key: string; type: string; required?: boolean; constraints?: string }) => {
