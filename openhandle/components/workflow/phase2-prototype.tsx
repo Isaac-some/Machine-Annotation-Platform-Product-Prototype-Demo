@@ -38,11 +38,11 @@ import { buildOutputSchema, columnTypes, importOutputSchema, outputShapeErrors, 
 import { DiagnosisPanel } from "./diagnosis-panel";
 import type { DiagnosisContext } from "./prototype-diagnosis";
 import { applyConfigurationPlan, reverseConfigurationPlan, type ConfigurationPlan, type DiagnosisNodeSnapshot, type RepairOutcome } from "./diagnosis-repair";
-import { NODE_REFERENCE_MIME, canCopyCanvasNode, createNodeReference, createFieldReference, referenceToken, readNodeReferencePaste, resolveNodeReference, expandFieldReferences, referencePattern, mergeNodeReferences, nodeReferenceKey, prototypeReferenceScope, type NodeReference, type NodeReferenceIcon } from "./node-reference";
+import { NODE_REFERENCE_MIME, canCopyCanvasNode, copyDiagnosisReference, createNodeReference, createFieldReference, referenceToken, readNodeReferencePaste, resolveNodeReference, expandFieldReferences, referencePattern, mergeNodeReferences, nodeReferenceKey, prototypeReferenceScope, type NodeReference, type NodeReferenceIcon } from "./node-reference";
 import { nextNodePosition } from "./node-placement";
 import { inferGraphInputs } from "./workflow-inputs";
 import { workflowOutputFields } from './workflow-outputs';
-import { simulateTrial, retainTrial, trialResultNodes, type TrialSample, type NodeTrialRecord } from "./trial-run";
+import { trialSampleInputIssues, simulateTrial, retainTrial, trialResultNodes, type TrialSample, type NodeTrialRecord } from "./trial-run";
 import { activeTrials, deleteTrial, trialCapacity, updateTrialMetadata, TRIAL_LIMIT, type TrialRetention } from "./trial-history";
 import { loadTrialHistory, saveTrialHistory } from "./trial-history-store";
 import { TrialScopeSelection } from './trial-scope-selection';
@@ -304,7 +304,7 @@ function CompactNode({ id, data, selected }: NodeProps<PhaseNode>) {
   const terminal = data.operatorId === "control.start" || data.kind === "result";
   const branches = data.operatorId === "phase2.ratio" ? Array.from({ length: Number(data.config["分支数"] ?? 2) }, (_, i) => ({ id: `branch-${i}`, label: `${data.config[`分支${i + 1}比例`] ?? 0}%` })) : getOperatorRoutes(data.operatorId, data.config);
   return <div className={`p2-node ${selected ? "is-selected" : ""} ${terminal ? "is-terminal" : ""} ${data.flowId ? "is-flow" : ""} ${data.issue ? "is-error" : ""} ${data.sourcePreview ? "is-source-preview" : ""} ${data.handoffNeighbor ? "is-handoff-neighbor" : ""}`}>
-    {data.onReference && <button className="p2-node-reference" aria-label={`引用${data.label}到诊断`} title="引用到诊断" onClick={(event) => { event.stopPropagation(); data.onReference?.(id); }}><MessageSquarePlus size={14} /></button>}
+    {data.onReference && <button className="p2-node-reference" aria-label={`问 Diagnoser · ${data.label}`} title="问 Diagnoser" onClick={(event) => { event.stopPropagation(); data.onReference?.(id); }}><MessageSquarePlus size={14} /></button>}
     <div className="p2-node-body" style={branches.length > 2 ? { height: Math.max(76, branches.length * 24 + 16) } : undefined} aria-label={`${data.label}${data.issue ? `，${data.issue}` : ""}`}>
       {data.operatorId !== "control.start" && <Handle type="target" position={Position.Left} className="p2-handle" />}
       <NodeGlyph data={data} />
@@ -364,20 +364,20 @@ function deliverable(node: PhaseNode) { return outputFields(node.data).filter((f
 function deliverySelection(end: PhaseNode, nodes: PhaseNode[], edges: PhaseEdge[]) {
   return Array.isArray(end.data.config["交付字段"]) ? end.data.config["交付字段"].map(String) : edges.filter((edge) => edge.target === end.id).flatMap((edge) => { const node = nodes.find((item) => item.id === edge.source); return node ? deliverable(node).map((field) => `${node.id}|${field.key}`) : []; });
 }
-function ValidationReview({ nodes, edges, issues, onFocus, onRun, onAnalyze, onToggle, lean = false }: { nodes: PhaseNode[]; edges: PhaseEdge[]; issues: Issue[]; lean?: boolean; onAnalyze: () => void; onFocus: (id: string, field?: string) => void; onRun: () => void; onToggle: (end: PhaseNode, value: string, checked: boolean) => void }) {
+function ValidationReview({ nodes, edges, issues, onFocus, onRun, onAnalyze, onToggle, lean = false }: { nodes: PhaseNode[]; edges: PhaseEdge[]; issues: Issue[]; lean?: boolean; onAnalyze: (issue: Issue) => void; onFocus: (id: string, field?: string) => void; onRun: () => void; onToggle: (end: PhaseNode, value: string, checked: boolean) => void }) {
   if (lean) {
     const start = nodes.find(node => node.data.operatorId === 'control.start');
     const inputs = start ? outputFields(start.data) : [];
     const outputs = basicOutputFields(nodes, edges);
     return <div className="p2-validation-summary">
       <div className={`p2-validation-status ${issues.length ? 'warning' : ''}`}><ShieldCheck size={19} /><strong>{issues.length ? `${issues.length} 项配置需要修复` : '配置检查通过'}</strong><span>检查配置，不执行数据</span><Button variant="outline" onClick={onRun} disabled={Boolean(issues.length)}>选择试跑输入</Button></div>
-      <div>{issues.map((issue, index) => <button className="p2-issue-row" key={index} onClick={() => onFocus(issue.nodeId, issue.field)}><AlertCircle size={15} /><strong>{nodes.find(node => node.id === issue.nodeId)?.data.label}</strong><span>{issue.message}</span></button>)}</div>
+      <div>{issues.map((issue, index) => <div className="p2-diagnosis-entry-row" key={index}><button className="p2-issue-row" onClick={() => onFocus(issue.nodeId, issue.field)}><AlertCircle size={15} /><strong>{nodes.find(node => node.id === issue.nodeId)?.data.label}</strong><span>{issue.message}</span></button><Button variant="outline" size="sm" onClick={() => onAnalyze(issue)}>诊断此错误</Button></div>)}</div>
       <div className="p2-validation-fields"><section><h3>开始节点输入字段</h3><div className="p2-check-fields">{inputs.map(field => <button key={field.key} onClick={() => start && onFocus(start.id)} title={field.type}>{field.key}</button>)}{!inputs.length && <span>无外部输入字段</span>}</div></section><section><h3>结束节点输出字段</h3><div className="p2-check-fields">{outputs.map(field => <span className="p2-tag" key={field.key}>{field.key}</span>)}</div></section></div>
     </div>;
   }
   return <div className="p2-validation-summary">
-    <div className={`p2-validation-status ${issues.length ? "warning" : ""}`}><ShieldCheck size={19} /><strong>{issues.length ? `${issues.length} 项配置需要修复` : "配置检查通过"}</strong><span>字段定义已检查，实际值需试跑后查看</span><div className="p2-validation-actions">{!lean && issues.length > 0 && <Button variant="outline" onClick={onAnalyze}><Bot size={15} />AI 诊断并修复</Button>}<Button variant="outline" onClick={onRun} disabled={Boolean(issues.length)}>选择试跑输入</Button></div></div>
-    {issues.map((issue, index) => <button className="p2-issue-row" key={`${issue.nodeId}-${index}`} onClick={() => onFocus(issue.nodeId, issue.field)}><AlertCircle size={15} /><strong>{nodes.find((node) => node.id === issue.nodeId)?.data.label}</strong><span>{issue.message}</span><ChevronRight size={15} /></button>)}
+    <div className={`p2-validation-status ${issues.length ? "warning" : ""}`}><ShieldCheck size={19} /><strong>{issues.length ? `${issues.length} 项配置需要修复` : "配置检查通过"}</strong><span>字段定义已检查，实际值需试跑后查看</span><div className="p2-validation-actions"><Button variant="outline" onClick={onRun} disabled={Boolean(issues.length)}>选择试跑输入</Button></div></div>
+    {issues.map((issue, index) => <div className="p2-diagnosis-entry-row" key={`${issue.nodeId}-${index}`}><button className="p2-issue-row" onClick={() => onFocus(issue.nodeId, issue.field)}><AlertCircle size={15} /><strong>{nodes.find((node) => node.id === issue.nodeId)?.data.label}</strong><span>{issue.message}</span><ChevronRight size={15} /></button><Button variant="outline" size="sm" onClick={() => onAnalyze(issue)}>诊断此错误</Button></div>)}
     <div className="p2-validation-fields"><section><h3>开始节点输入字段</h3><div className="p2-check-fields">{nodes.filter((node) => node.data.operatorId === "control.start").flatMap((node) => outputFields(node.data).map((field) => <button key={`${node.id}-${field.key}`} onClick={() => onFocus(node.id)}>{field.key}</button>))}</div></section>
     <section><h3>算子输出字段 <small>点击可查看节点配置</small></h3>{nodes.filter((node) => !node.data.readOnly && node.data.operatorId !== "control.start" && node.data.kind !== "result").map((node) => <div className="p2-node-output-row" key={node.id}><button className="p2-output-node" onClick={() => onFocus(node.id)}>{node.data.label}<ChevronRight size={12} /></button><div className="p2-check-fields">{deliverable(node).map((field) => <button key={field.key} title={`${node.data.label} · ${field.key} · ${field.type}`} onClick={() => onFocus(node.id, node.data.purpose === "understanding" ? "AI输出结构" : undefined)}>{field.key.includes(".") ? field.key.split(".").slice(1).join(".") : field.key}</button>)}</div></div>)}</section></div>
     {nodes.filter((node) => node.data.kind === "result").map((end) => {
@@ -471,6 +471,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const trialEntries = useMemo(() => activeTrials(run ? [run, ...runHistory.filter((item) => item.id !== run.id)] : runHistory, retentionNow), [run, runHistory, retentionNow]);
   const viewedRun = trialEntries.find((item) => item.id === viewedRunId) ?? trialEntries[0] ?? null;
   const [runNodeId, setRunNodeId] = useState("ai");
+  const repairReceipts = useRef(new Map<string, RepairOutcome>());
   const [failureDemo, setFailureDemo] = useState(false);
   const [diagnosis, setDiagnosis] = useState<DiagnosisContext | null>(null);
   const [diagnoses, setDiagnoses] = useState<Record<string, DiagnosisContext>>({});
@@ -788,7 +789,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     requestChoose(id);
     const parent = nodes.find((x) => x.id === n.parentId);
     setCenter(n.position.x + (parent?.position.x ?? 0) + 80, n.position.y + (parent?.position.y ?? 0) + 50, { zoom: Math.max(0.7, Math.min(getZoom(), 1)), duration: 200 });
-    setInspectorTab(field && !isRateField(field) && !isFieldList(field) && field !== "交付字段" && !inputFields(n.data).some((input) => input.key === field) ? "advanced" : "basic");
+    setInspectorTab(field && !field.startsWith("outputs-") && !isRateField(field) && !isFieldList(field) && field !== "交付字段" && !inputFields(n.data).some((input) => input.key === field) ? "advanced" : "basic");
     if (field) window.setTimeout(() => { const el = document.getElementById(`p2-field-${field}`); el?.scrollIntoView({ block: "center", behavior: "smooth" }); el?.focus(); }, 180);
   };
   const validateDraft = (forTrial = false) => {
@@ -813,25 +814,35 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setDock("setup"); setLibrary(false); setExpandedDock(true); setThreeColumns(false);
     requestAnimationFrame(() => fitView({ padding: 0.18, maxZoom: 1, duration: 180 }));
   };
-  const startRun = () => {
-    if (run?.phase === "running") return;
-    if (historyReady !== workspace.id) { setNotice("正在读取历史记录，请稍候"); return; }
-    const currentEntries = activeTrials(trialEntries);
-    if (!trialCapacity(currentEntries)) { setTrialLimitOpen(true); return; }
-    if (draftChanged) { setNotice("请先保存当前节点配置，再试跑"); return; }
-    if (segments && (!trialScope || trialScope.revision !== revision || !trialGraph)) { setTrialDecisionOpen(true); return; }
-    if (!trialSample) { setNotice("请先选择一条试跑资源"); return; }
-    if (trialIssues.length) { setDock("setup"); setExpandedDock(true); setNotice("请先处理底部校验提示，再试跑"); return; }
-    const executionGraph = trialGraph ?? { nodes, edges };
+  const launchRun = (sample: TrialSample, draftNodes: PhaseNode[], targetRevision: number, original?: Run): { id?: string; error?: string } => {
+    if (run?.phase === "running") return { error: "已有一轮单条试跑进行中" };
+    if (historyReady !== workspace.id) return { error: "正在读取历史记录，请稍候" };
+    if (!trialCapacity(activeTrials(trialEntries))) return { error: "试跑记录已满，请先清理历史记录" };
+    let groupIndex = trialScope?.index;
+    let compiled = trialPrepared;
+    if (original) {
+      groupIndex = original.groupIndex;
+      compiled = undefined;
+      if (original.groupNodeIds) {
+        const expected = [...original.groupNodeIds].sort().join(",");
+        groupIndex = segments?.findIndex((segment) => segment.nodeIds.filter((id) => draftNodes.some((node) => node.id === id && !isSplitOperator(node))).sort().join(",") === expected);
+        if (groupIndex === undefined || groupIndex < 0) return { error: "原试跑分组已变化，请重新选择试跑范围" };
+        try { compiled = compileTrialHandoff({ nodes: draftNodes, edges }, groupIndex, sample); }
+        catch { return { error: "原试跑分组无法复验，请检查输入接续" }; }
+      }
+    }
+    const executionGraph = compiled?.graph ?? { nodes: draftNodes, edges };
     const unavailable = checkAvailability(executionGraph);
-    if (unavailable.length) { setDock("validation"); setExpandedDock(true); setNotice(unavailable[0].message); return; }
-    const executionSample = trialPrepared?.executionSample ?? trialSample;
-    const entryNode = executionGraph.nodes.find(node => node.data.operatorId === 'control.start');
-    const missing = entryNode ? outputFields(entryNode.data as PhaseData).filter(field => field.required && executionSample.values[field.key] === undefined) : [];
-    if (missing.length) { setNotice('本组输入缺少字段：' + missing.map(field => field.key).join('、') + '，请更换 CID 或资源'); return; }
+    if (unavailable.length) return { error: unavailable[0].message };
+    const blockers = [...(compiled?.issues ?? []), ...getIssues(executionGraph.nodes as PhaseNode[], executionGraph.edges as PhaseEdge[], lean)];
+    if (blockers.length) return { error: blockers[0].message };
+    const executionSample = compiled?.executionSample ?? sample;
+    const entryNode = executionGraph.nodes.find((node) => node.data.operatorId === "control.start");
+    const sampleIssue = entryNode && trialSampleInputIssues(outputFields(entryNode.data as PhaseData), executionSample)[0];
+    if (sampleIssue) return { error: sampleIssue.message };
     timers.current.forEach(window.clearTimeout); timers.current = [];
     const active = executionGraph.nodes.filter((node) => !node.data.readOnly);
-    const failureNode = failureDemo ? active.find((node) => node.data.purpose)?.id : undefined;
+    const failureNode = !original && failureDemo ? active.find((node) => node.data.purpose)?.id : undefined;
     const sourceKeys = (data: PhaseData, direction: FieldDirection) => data.fieldRows?.[direction] &&
       Object.fromEntries(data.fieldRows[direction].map(row => [row.key, row.definition?.key ?? row.key]));
     const result = simulateTrial(active.map((node) => ({
@@ -842,16 +853,18 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     const snapshot: Run = {
       // This identity is allocated only by the user-triggered startRun handler.
       // eslint-disable-next-line react-hooks/purity
-      id: `trial-${crypto.randomUUID()}`, createdAt: Date.now(), sequence: (roundSequences.current[workspace.id] ?? 0) + 1, failures: [], phase: "running", revision, count: 1,
-      canvasSnapshot: clone({ nodes, edges }), handoff: trialPrepared?.snapshot, groupNodeIds: trialScope && segments ? segments[trialScope.index].nodeIds.filter(id => nodes.some(node => node.id === id && !isSplitOperator(node))) : undefined,
-      inputs: [String(trialPrepared?.snapshot?.primaryKey.value ?? trialSample.resource?.cid ?? trialSample.values.vid ?? trialSample.id)], sample: clone(trialSample), groupIndex: trialScope?.index, scope: trialScope && segments ? '仅第 ' + (trialScope.index + 1) + ' 组（已排除拆分算子和其他组）' : undefined,
+      id: `trial-${crypto.randomUUID()}`, createdAt: Date.now(), sequence: (roundSequences.current[workspace.id] ?? 0) + 1, failures: [], phase: "running", revision: targetRevision, count: 1,
+      canvasSnapshot: clone({ nodes: draftNodes, edges }), handoff: compiled?.snapshot,
+      groupNodeIds: groupIndex !== undefined && segments ? segments[groupIndex].nodeIds.filter(id => draftNodes.some(node => node.id === id && !isSplitOperator(node))) : undefined,
+      inputs: [String(compiled?.snapshot?.primaryKey.value ?? sample.resource?.cid ?? sample.values.vid ?? sample.id)], sample: clone(sample), groupIndex,
+      scope: groupIndex === undefined ? undefined : `仅第 ${groupIndex + 1} 组（已排除拆分算子和其他组）`,
       records: Object.fromEntries(result.order.map((id) => [id, { nodeId: id, status: "queued", inputs: {}, config: {} }])),
       startedAt: new Date().toLocaleTimeString("zh-CN", { hour12: false }), nodes: clone(executionGraph.nodes) as PhaseNode[], edges: clone(executionGraph.edges) as PhaseEdge[],
     };
     roundSequences.current[workspace.id] = snapshot.sequence!;
     setRunNodeId(trialResultNodes(active.map((node) => ({ ...node.data, id: node.id })), result.order)[0]?.id ?? "");
     if (run) setRunHistory((history) => retainTrial(history, run));
-    setViewedRunId(null); setRun(snapshot); setDock("run"); setExpandedDock(true); setDiagnosisOpen(false);
+    setViewedRunId(null); setRun(snapshot); setDock("run"); setExpandedDock(true); if (!original) setDiagnosisOpen(false);
     setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, runState: active.some(item => item.id === node.id) ? "queued" : "idle" } })));
     result.order.forEach((id, index) => {
       const record = result.records[id];
@@ -866,13 +879,26 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       }, 700 + index * 650));
     });
     timers.current.push(window.setTimeout(() => {
-      const failures = result.order.filter((id) => result.records[id].status === "failed").map((nodeId) => ({ nodeId, message: result.records[nodeId].error! }));
+      const failures = result.order.filter((id) => result.records[id].status === "failed").map((nodeId) => ({ nodeId, field: result.records[nodeId].issueField, message: result.records[nodeId].error! }));
       const unexecutedIds = result.order.filter((id) => result.records[id].status === "unexecuted");
       const phase = failures.length || unexecutedIds.length ? "failed" : "passed";
       const completed: Run = { ...snapshot, records: result.records, failures, unexecutedIds, phase, failureNode: failures[0]?.nodeId, failureReason: failures.map((issue) => issue.message).join("；") };
       setRun(completed); setRunHistory((history) => retainTrial(history, completed));
       setNotice(phase === "passed" ? "本轮模拟完成，输入输出已保留在底部" : "本轮未完成，请查看底部节点记录");
     }, result.order.length * 650 + 150));
+    return { id: snapshot.id };
+  };
+  const startRun = () => {
+    if (run?.phase === "running") return;
+    if (historyReady !== workspace.id) { setNotice("正在读取历史记录，请稍候"); return; }
+    const currentEntries = activeTrials(trialEntries);
+    if (!trialCapacity(currentEntries)) { setTrialLimitOpen(true); return; }
+    if (draftChanged) { setNotice("请先保存当前节点配置，再试跑"); return; }
+    if (segments && (!trialScope || trialScope.revision !== revision || !trialGraph)) { setTrialDecisionOpen(true); return; }
+    if (!trialSample) { setNotice("请先选择一条试跑资源"); return; }
+    if (trialIssues.length) { setDock("setup"); setExpandedDock(true); setNotice("请先处理底部校验提示，再试跑"); return; }
+    const outcome = launchRun(trialSample, nodes, revision);
+    if (outcome.error) setNotice(outcome.error);
   };
   const stopRun = () => {
     if (!run || run.phase !== 'running') return;
@@ -882,38 +908,47 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setNodes(current => current.map(node => ({ ...node, data: { ...node.data, runState: ['queued', 'running'].includes(node.data.runState ?? '') ? 'idle' : node.data.runState } })));
     setNotice('本轮试跑已停止，已完成节点的结果仍可查看');
   };
-  const openDiagnosis = (source: DiagnosisContext["source"], targetRun: Run | null = run) => {
-    setDiagnoserEnabled(true);
+  const openDiagnosis = (source: DiagnosisContext["source"], target: {
+    run?: Run | null; issue?: Issue; sample?: TrialSample; nodeId?: string; field?: { direction: "inputs" | "outputs"; path: string };
+  } = {}) => {
+    const targetRun = target.run;
     if (source === "trial" && (!targetRun || targetRun.phase === "running")) return;
-
-    const context: DiagnosisContext = source === "trial" && targetRun ? {
-      ...prototypeReferenceScope, id: targetRun.id, source, revision: targetRun.revision, recordedAt: targetRun.startedAt,
-      phase: targetRun.phase === "failed" ? "failed" : "passed", inputCount: targetRun.count,
-      nodes: diagnosisNodes(targetRun.nodes, targetRun.edges), issues: clone(targetRun.failures),
-    } : {
-      ...prototypeReferenceScope, id: `${source}-${revision}`, source, revision, recordedAt: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
-      phase: issues.length ? "blocked" : "passed", inputCount: 0, nodes: diagnosisNodes(nodes, edges), issues: clone(issues),
+    const targetNodeId = source === "draft" ? undefined : target.issue?.nodeId ?? target.nodeId;
+    const recordedIssues = target.issue ? [target.issue] : [];
+    const context: DiagnosisContext = {
+      projectId: clipboardContext.projectId, workflowId: clipboardContext.workflowId,
+      source, workflowTitle: workspace.title,
+      id: `diagnosis-${encodeURIComponent(JSON.stringify([source, targetRun?.id ?? revision, target.sample?.id, targetNodeId, target.issue?.field, target.issue?.message]))}`,
+      trialId: targetRun?.id, targetNodeId,
+      revision: targetRun?.revision ?? revision,
+      recordedAt: targetRun?.startedAt ?? new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+      phase: targetRun?.phase === "failed" ? "failed" : recordedIssues.length ? "blocked" : "passed",
+      inputCount: targetRun ? 1 : 0,
+      nodes: diagnosisNodes(targetRun?.nodes ?? nodes, targetRun?.edges ?? edges),
+      issues: clone(recordedIssues),
+      sample: targetRun ? clone(targetRun.sample) : target.sample ? clone(target.sample) : undefined,
+      executions: targetRun ? clone(targetRun.records) : undefined,
+      attempt: targetRun?.sequence,
     };
     const captured = diagnoses[context.id] ?? context;
+    const reference = target.nodeId && (target.field
+      ? createFieldReference(captured, target.nodeId, target.field.direction, target.field.path)
+      : createNodeReference(captured, target.nodeId));
+    if (reference) setDiagnosisReferences((previous) => ({ ...previous, [context.id]: mergeNodeReferences(previous[context.id] ?? [], [reference]) }));
     setDiagnoses((previous) => previous[context.id] ? previous : { ...previous, [context.id]: captured });
     setDiagnosis(captured);
-    setDiagnosisOpen(true); setLibrary(false); setExpandedDock(true); setThreeColumns(false);
+    setDiagnoserEnabled(true); setDiagnosisOpen(true); setLibrary(false); setThreeColumns(false);
   };
-  const referenceNode = (id: string) => {
-    if (!diagnosis || !diagnosis.nodes.some((node) => node.id === id)) { setNotice("该节点不在当前诊断快照中，请从当前报错重新发起诊断"); return; }
-    const reference = createNodeReference(diagnosis, id)!;
-    setDiagnosisReferences((previous) => ({ ...previous, [diagnosis.id]: mergeNodeReferences(previous[diagnosis.id] ?? [], [reference]) }));
-    setDiagnosisOpen(true); setNotice("节点引用已放入诊断输入区，发送后纳入本次对话");
-  };
-  const clipboardContext = referenceContext(nodes, revision);
+  const referenceNode = (id: string) => openDiagnosis("draft", { nodeId: id });
+  const clipboardContext = { ...referenceContext(nodes, revision), workflowId: workspace.id };
   const selectedReference = () => selected ? createNodeReference(clipboardContext, selected.id) : null;
   const copyField = async (nodeId: string, direction: "inputs" | "outputs" | "csv", path: string) => {
     const reference = createFieldReference(clipboardContext, nodeId, direction, path);
     if (!reference) return;
-    try { await navigator.clipboard.writeText(referenceToken(reference)); setNotice(`已完整复制 ${referenceToken(reference)}，可粘贴到配置${diagnoserEnabled ? "或诊断输入区" : ""}`); }
+    try { await copyDiagnosisReference(reference); setNotice(`已完整复制 ${referenceToken(reference)}，可粘贴到配置${diagnoserEnabled ? "或诊断输入区" : ""}`); }
     catch { setNotice("复制失败，请聚焦该字段后按 Ctrl/Cmd+C 重试"); }
   };
-  const fieldCopyButton = (nodeId: string, direction: "inputs" | "outputs" | "csv", path: string, iconOnly = false) => <button type="button" className="p2-copy-field" aria-label={`复制${direction === "csv" ? "CSV 表头" : direction === "inputs" ? "输入字段" : "输出字段"} ${path}`} title={`完整复制 ${direction === "csv" ? `{csv.${path}}` : `{${nodeId}.${direction}.${path}}`}`} onClick={() => copyField(nodeId, direction, path)} onCopy={(event) => { const ref = createFieldReference(clipboardContext, nodeId, direction, path); if (ref) { event.preventDefault(); event.stopPropagation(); event.clipboardData.setData("text/plain", referenceToken(ref)); setNotice("已复制完整字段引用"); } }}>{!iconOnly && <code>{path}</code>}<Copy size={iconOnly ? 14 : 12} /></button>;
+  const fieldCopyButton = (nodeId: string, direction: "inputs" | "outputs" | "csv", path: string, iconOnly = false) => <button type="button" className="p2-copy-field" aria-label={`复制${direction === "csv" ? "CSV 表头" : direction === "inputs" ? "输入字段" : "输出字段"} ${path}`} title={`完整复制 ${direction === "csv" ? `{csv.${path}}` : `{${nodeId}.${direction}.${path}}`}`} onClick={() => copyField(nodeId, direction, path)} onCopy={(event) => { const ref = createFieldReference(clipboardContext, nodeId, direction, path); if (ref) { event.preventDefault(); event.stopPropagation(); event.clipboardData.setData(NODE_REFERENCE_MIME, JSON.stringify(ref)); event.clipboardData.setData("text/plain", referenceToken(ref)); setNotice("已复制完整字段引用"); } }}>{!iconOnly && <code>{path}</code>}<Copy size={iconOnly ? 14 : 12} /></button>;
   const fieldPreview = (value: string) => {
     if (!(value.match(referencePattern)?.length)) return null;
     const sampleValue = (reference: NodeReference, seen = new Set<string>()): string | undefined => {
@@ -941,7 +976,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const copyNodeReference = async () => {
     const reference = selectedReference();
     if (!reference) return;
-    try { await navigator.clipboard.writeText(referenceToken(reference)); setNotice(`节点 ID 已复制：${referenceToken(reference)}${diagnoserEnabled ? "，可粘贴到 Diagnoser" : "，当前阶段为纯文本"}`); }
+    try { await copyDiagnosisReference(reference); setNotice(`节点 ID 已复制：${referenceToken(reference)}${diagnoserEnabled ? "，可粘贴到 Diagnoser" : "，当前阶段为纯文本"}`); }
     catch { setNotice("剪贴板复制失败，请聚焦画布后使用 Ctrl/Cmd+C 重试"); }
   };
   const copyCanvasReference = (event: ClipboardEvent<HTMLDivElement>) => {
@@ -957,17 +992,43 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     event.clipboardData.setData("text/plain", referenceToken(reference));
     setNotice(`节点 ID 已复制：${referenceToken(reference)}${diagnoserEnabled ? "，可粘贴到 Diagnoser" : "，当前阶段为纯文本"}`);
   };
-  const applyRepair = (plan: ConfigurationPlan): RepairOutcome => {
+  const repairKey = (plan: ConfigurationPlan) => JSON.stringify([workspace.id, plan.id]);
+  const applyRepair = (plan: ConfigurationPlan, sample?: TrialSample): RepairOutcome => {
+    const key = repairKey(plan);
+    const previous = repairReceipts.current.get(key);
+    if (previous) return previous;
     try {
-      const context = diagnoses[plan.recordId];
-      if (!context || context.id !== plan.recordId) throw new Error("修复方案与诊断记录不一致");
+      if (!diagnoses[plan.recordId]) throw new Error("修复方案与诊断记录不一致");
       if (draftChanged) throw new Error("请先保存或放弃正在编辑的节点配置，再应用方案");
       const next = applyConfigurationPlan(nodes, plan, revision);
-      const count = getIssues(next, edges).length;
+      const repairedIssues = getIssues(next, edges, lean);
+      const rejected = repairedIssues.find((issue) => plan.changes.some((change) => issue.nodeId === change.nodeId && issue.field === change.key));
+      if (rejected) throw new Error(`方案校验未通过：${rejected.message}`);
+      const nextRevision = revision + 1;
       capture(); setNodes(next); changed(); if (selectedId && next.some((node) => node.id === selectedId)) choose(selectedId, next);
-      setLastRepair({ plan, revision: revision + 1 });
-      return { ok: true, revision: revision + 1, message: `已应用 ${plan.changes.length} 项配置变更，${count ? `校验仍有 ${count} 项问题` : "配置校验通过"}。请主动试跑验证结果。` };
+      setLastRepair({ plan, revision: nextRevision });
+      const originalId = diagnoses[plan.recordId].trialId;
+      const original = trialEntries.find((item) => item.id === originalId);
+      const trial = sample ? original ? launchRun(sample, next, nextRevision, original) : { error: "原试跑已不在历史记录中" } : undefined;
+      const outcome: RepairOutcome = {
+        ok: true, revision: nextRevision, trial,
+        message: `已应用 ${plan.changes.length} 项变更 · 草稿版本 ${nextRevision}${repairedIssues.length ? ` · 校验仍有 ${repairedIssues.length} 项待处理` : " · 配置校验通过"}`,
+      };
+      repairReceipts.current.set(key, outcome);
+      return outcome;
     } catch (error) { return { ok: false, message: error instanceof Error ? error.message : "配置方案应用失败" }; }
+  };
+  const retryRepairTrial = (plan: ConfigurationPlan, sample: TrialSample): RepairOutcome => {
+    const key = repairKey(plan);
+    const previous = repairReceipts.current.get(key);
+    if (!previous?.ok || !previous.trial?.error || lastRepair?.plan.id !== plan.id || lastRepair.revision !== revision || draftChanged) {
+      return { ok: false, message: "草稿或试跑状态已变化，请重新核对方案" };
+    }
+    const original = trialEntries.find((item) => item.id === diagnoses[plan.recordId]?.trialId);
+    if (!original) return { ok: false, message: "原试跑已不在历史记录中" };
+    const outcome = { ...previous, trial: launchRun(sample, nodes, revision, original) };
+    repairReceipts.current.set(key, outcome);
+    return outcome;
   };
   const undoRepair = (plan: ConfigurationPlan): RepairOutcome => {
     try {
@@ -1004,6 +1065,10 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   try { if (segments && trialScope?.revision === revision) trialPrepared = compileTrialHandoff({ nodes, edges }, trialScope.index, trialSample); } catch { /* The scope selector reports invalid groups. */ }
   const trialGraph = trialPrepared?.graph;
   const trialIssues: Issue[] = trialPrepared ? [...trialPrepared.issues, ...getIssues(trialPrepared.graph.nodes as PhaseNode[], trialPrepared.graph.edges as PhaseEdge[], lean)] : issues;
+  const trialEntryNode = ((trialPrepared?.graph.nodes ?? nodes) as PhaseNode[]).find((node) => node.data.operatorId === "control.start");
+  const sampleInputIssues = trialSample && trialEntryNode
+    ? trialSampleInputIssues(outputFields(trialEntryNode.data), trialPrepared?.executionSample ?? trialSample).map((issue) => ({ ...issue, nodeId: trialEntryNode.id }))
+    : [];
   const inspectedBoundary = boundaries.find(boundary => boundary.edgeId === inspectedEdge);
   const openEdge = (edgeId: string, sourceEdges = edges) => {
     if (draftChanged) { setPendingSelection({ id: null, edgeId }); return; }
@@ -1044,7 +1109,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (saveLocalDraft()) { setPublishPurpose(purpose); setPublishOpen(true); }
   };
   const trialNodeIds = trialGraph ? new Set(trialGraph.nodes.map(node => node.id)) : undefined;
-  const keyedNodes = nodes.map((n) => ({ ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onReference: diagnoserEnabled && diagnosis && diagnosis.nodes.some((node) => node.id === n.id) ? referenceNode : undefined, onExpand: expandFlow } }));
+  const keyedNodes = nodes.map((n) => ({ ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onReference: n.id === selectedId ? referenceNode : undefined, onExpand: expandFlow } }));
   const keyedEdges = edges.map((e) => {
     const target = nodes.find((node) => node.id === e.target);
     const mappingFields = target && !lean ? Object.entries(target.data.mappings).filter(([, binding]) => binding.sourceType === "upstream" && binding.sourceNodeId === e.source).map(([key, binding]) => ({ key, label: `${nodes.find((node) => node.id === binding.sourceNodeId)?.data.label ?? "来源已失效"} · 输出字段 ${binding.sourceField} → 输入 ${key}` })) : [];
@@ -1117,12 +1182,16 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
             value: "workflow-input", nodeId: start.id, nodeLabel: "工作流输入（开始节点）",
             field: row.key, type: field.type, compatible: true,
           });
+          const fieldIssue = !draftChanged && direction === "inputs" ? missing.find((issue) => issue.field === row.key) : undefined;
           return <div className="p2-field-row" key={index}>
             <div className="p2-name-row">
-              <Input id={direction === "inputs" ? `p2-field-${row.key}` : undefined}
+              <Input id={direction === "inputs" ? `p2-field-${row.key}` : `p2-field-outputs-${row.key}-row`}
                 aria-label={`${label}名 ${index + 1}`} value={row.key} readOnly={!canEdit} placeholder="填写字段名"
                 onChange={event => setRows(rows.map((item, position) => position === index ? { ...item, key: event.target.value } : item))} />
-              {committed.includes(row.key) && fieldCopyButton(selectedId, direction, row.key, true)}
+              {committed.includes(row.key) && <>
+                {fieldCopyButton(selectedId, direction, row.key, true)}
+                <button type="button" className="p2-copy-field" title="问 Diagnoser" aria-label={`问 Diagnoser · ${label} ${row.key}`} onClick={() => openDiagnosis("draft", { nodeId: selectedId, field: { direction, path: row.key } })}><Bot size={14} /></button>
+              </>}
               {canMap && <SourcePicker id={`p2-map-${index}`} field={row.key} value={sourceValue} options={options}
                 allowFixed={false} onPreview={setPreviewSource} onChange={value => {
                   if (value === "workflow-input") {
@@ -1138,6 +1207,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
               {canEdit && <button type="button" className="p2-field-delete" aria-label={`删除${label} ${row.key || index + 1}`}
                 onClick={() => setRows(rows.filter((_, position) => position !== index))}><Trash2 size={14} /></button>}
             </div>
+            {fieldIssue && <button type="button" className="p2-reference-selected" onClick={() => openDiagnosis("validation", { issue: fieldIssue })}><Bot size={14} />诊断此错误</button>}
             {binding?.sourceType === "upstream" && <small className={source?.compatible || draft.readOnly ? "p2-field-source" : "p2-field-source p2-error"}>
               {sourceNode?.data.label ?? binding.sourceNodeId} · 输出 {binding.sourceField}{!source?.compatible && !draft.readOnly && " · 请重新映射"}
             </small>}
@@ -1207,7 +1277,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     {tabs}
     <div className="p2-inspector-scroll" key={inspectorTab}>
       {draft?.readOnly && <div className="p2-callout">Flow 内部步骤只读 · 配置来自引用版本</div>}
-        {missing.length > 0 && !draft?.readOnly && <div className="p2-inspector-issues"><button className="p2-incomplete" onClick={() => focusNode(selectedId!, missing[0].field)}><AlertCircle size={15} /><span>{missing.length} 项待检查 · 点击定位</span><ChevronRight size={14} /></button><Button variant="outline" size="sm" onClick={() => { if (draftChanged) { setNotice("请先保存当前配置，再诊断对应报错"); return; } openDiagnosis("validation"); }}><Bot size={15} />AI 诊断并修复</Button></div>}
+        {missing.length > 0 && !draft?.readOnly && <div className="p2-inspector-issues"><button className="p2-incomplete" onClick={() => focusNode(selectedId!, missing[0].field)}><AlertCircle size={15} /><span>{missing.length} 项待检查 · 点击定位</span><ChevronRight size={14} /></button><Button variant="outline" size="sm" onClick={() => { if (draftChanged) { setNotice("请先保存当前配置，再诊断对应报错"); return; } openDiagnosis("validation", { issue: missing[0] }); }}><Bot size={15} />诊断此错误</Button></div>}
         {draft?.purpose && <div className="p2-fixed-operator"><span>AI 算子</span><strong>{modelNames[draft.operatorId]}</strong></div>}
         {draft?.flowId && <div className="p2-flow-details"><h3>整组工作流 <span className="p2-tag">{draft.source === "custom" ? "用户工作流" : "研发发布"}</span></h3><p>{getFlow(draft)?.description}</p><code>{draft.flowId} · {draft.flowVersion}</code>{getFlow(draft)?.nodes.map((s, i) => <div key={s.key}><span>{i + 1}</span><strong>{getOperator(s.operatorId)?.name ?? s.operatorId}</strong><code>{s.operatorId}</code></div>)}<Button variant="outline" onClick={() => expandFlow(selectedId!)}>{draft.expanded ? "收起" : "展开"}组内步骤</Button></div>}
         {draft.operatorId === "control.start" && <section><h3>工作流输入</h3><p className="p2-field-help">先连接并配置各算子，再点击“校验”：上游没有产出的输入追加到这里；映射到中间节点输出的输入不再重复索取。固定配置沿用工作流原有输入规则。</p>{!outputFields(draft).length && <p className="p2-callout">尚未倒推输入，不预置候选字段。</p>}<button className="p2-dashed-add" onClick={() => validateDraft()}><FileCheck2 size={15} />倒推输入并校验</button></section>}
@@ -1236,7 +1306,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
         </>}
         {op?.description && <p className="p2-purpose-copy">{op.description}</p>}
     </div>
-    <footer>{selectedId && <button className="p2-reference-selected" onClick={copyNodeReference} title="也可聚焦画布后按 Ctrl/Cmd+C"><Copy size={14} />复制节点引用</button>}{diagnoserEnabled && diagnosis && <button className="p2-reference-selected" onClick={() => referenceNode(selectedId!)}><MessageSquarePlus size={14} />引用到诊断</button>}<span>{draft?.readOnly ? "引用版本 · 只读" : draftChanged ? "配置未保存" : "配置已保存"}</span>{!draft?.readOnly && <Button onClick={saveConfig}>保存配置</Button>}</footer>
+    <footer>{selectedId && <button className="p2-reference-selected" onClick={copyNodeReference} title="也可聚焦画布后按 Ctrl/Cmd+C"><Copy size={14} />复制节点引用</button>}<span>{draft?.readOnly ? "引用版本 · 只读" : draftChanged ? "配置未保存" : "配置已保存"}</span>{!draft?.readOnly && <Button onClick={saveConfig}>保存配置</Button>}</footer>
     </aside>;
   };
 
@@ -1268,9 +1338,6 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setRun((current) => current ? deleteTrial([current], id)[0] ?? null : null);
     setRunHistory((current) => deleteTrial(current, id));
     if (viewedRunId === id) setViewedRunId(null);
-    if (diagnosis?.id === id) { setDiagnosis(null); setDiagnosisOpen(false); }
-    setDiagnoses((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
-    setDiagnosisReferences((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
     setNotice("已删除本轮记录，可以继续试跑");
   };
   const canvasBottom = dock === "none" ? "0px" : expandedDock ? dockMaximized ? "calc(100% - 100px)" : `min(${dockHeight + 28}px, calc(100% - 150px))` : "76px";
@@ -1296,11 +1363,10 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
             { title: "创建节点副本", icon: <Copy size={17} />, onClick: duplicate, disabled: !selected || selected.data.readOnly || selected.data.operatorId === "control.start", separator: true },
             { title: selectedEdges.length ? "删除选中连线" : "删除选中节点", icon: <Trash2 size={17} />, onClick: removeSelected, disabled: !canDeleteSelection },
             { title: "显示完整流程", icon: <Focus size={17} />, onClick: () => fitView({ padding: 0.3, duration: 200 }) },
-            ...(!lean ? [{ title: "打开 Diagnoser", label: "Diagnoser", icon: <Bot size={17} />, separator: true, className: "p2-toolbar-diagnoser", active: diagnosisOpen, onClick: () => {
+            { title: "打开 Diagnoser", label: "Diagnoser", icon: <Bot size={17} />, separator: true, className: "p2-toolbar-diagnoser", active: diagnosisOpen, onClick: () => {
               if (diagnosis) { setDiagnoserEnabled(true); setDiagnosisOpen(true); return; }
-              if (draftChanged) { setNotice("请先保存当前配置，再发起诊断"); return; }
               openDiagnosis("draft");
-            } }] : []),
+            } },
           ]} />
           {lean ? library && <BasicLibrary initialQuery={libraryQuery} candidates={activeCandidates} onAdd={addCandidate} onClose={() => setLibrary(false)} /> : <CapabilityDiscovery open={library} mode={libraryMode} candidates={activeCandidates} flows={activeFlows} sourceOperatorId={libraryMode === "operator" ? nodes.find((node) => node.id === (edges.find((edge) => edge.id === addContext?.edge)?.source ?? addContext?.source))?.data.operatorId : undefined} contextLabel={addContext?.edge ? "插入到当前连线" : addContext?.source ? `添加到 ${nodes.find((node) => node.id === addContext.source)?.data.label} 后` : undefined} onClose={() => setLibrary(false)} onMode={setLibraryMode} onAdd={addCandidate} onFork={forkFlow} />}
           {threeColumns && draft && <div className="p2-three-columns"><header><strong>输入 · 配置 · 输出对照</strong><button onClick={() => setThreeColumns(false)}><ArrowLeft size={15} />返回画布</button></header><div><section><h3>输入定义</h3><p>本次试跑数据统一在底部结果区查看。</p>{inputFields(draft).map((f) => <div className="p2-config-block" key={f.key}><label>{f.key}</label><small>{f.type} · {f.semanticType}</small><code>来源：{draft.mappings[f.key]?.sourceField ?? "未绑定"}</code></div>)}</section>{renderInspector(true)}<section><h3>输出定义</h3><p>以下为字段定义；实际产出见底部试跑结果。</p>{outputFields(draft).map((f) => <div className="p2-config-block" key={f.key}><label>{f.key}</label><small>{f.type}</small></div>)}</section></div></div>}
@@ -1308,16 +1374,19 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
         {dock !== "none" && <TrialDock height={dockHeight} setHeight={setDockHeight} maximized={dockMaximized} setMaximized={setDockMaximized} className={`${dock === "validation" ? "validation" : ""} ${library ? "with-library" : ""} ${(selectedId || inspectedBoundary) && !threeColumns ? "with-inspector" : ""}`} expanded={expandedDock} onExpanded={(expanded) => { if (expanded) setLibrary(false); setExpandedDock(expanded); }}
           title={dock === "validation" ? `校验 · ${issues.length ? `${issues.length} 项待检查` : "通过"}` : dock === "setup" ? "试跑 · 样本准备" : dock === "history" ? "历史试跑" : viewedRun?.phase === "running" ? "试跑中" : viewedRun?.phase === "passed" ? "试跑完成" : "试跑未完成"}
           meta={dock === "validation" ? "检查配置，不执行数据" : dock === "setup" ? "每轮一条资源" : dock === "history" ? `${trialEntries.length} 轮记录` : viewedRun ? `第 ${viewedRun.sequence ?? viewedRun.id.split("-").at(-1)} 次 · ${viewedRun.startedAt} · 快照 ${viewedRun.revision}` : ""}
-          actions={<>{dock === "run" && viewedRun?.phase === "running" && <Button variant="outline" size="sm" onClick={stopRun}>停止试跑</Button>}{dock === "run" && viewedRun?.phase !== "running" && <>{!lean && <Button variant="outline" size="sm" onClick={() => openDiagnosis("trial", viewedRun)}><Bot size={15} />{viewedRun?.phase === "failed" ? "AI 诊断并修复" : "结果不符合预期？"}</Button>}<button onClick={() => { const index = viewedRun?.groupNodeIds ? segments?.findIndex(segment => JSON.stringify(segment.nodeIds.filter(id => nodes.some(node => node.id === id && !isSplitOperator(node))).sort()) === JSON.stringify([...viewedRun.groupNodeIds!].sort())) : viewedRun?.groupIndex; if (index !== undefined && index >= 0 && segments?.[index]) { setTrialScope({ index, revision }); setTrialSample(clone(viewedRun!.sample)); setDock('setup'); setExpandedDock(true); } else launchSetup(); }}>{viewedRun?.groupIndex !== undefined ? '整组重新试跑' : '再次试跑'}</button></>}{!expandedDock && <button onClick={() => { setDock("history"); setExpandedDock(true); setLibrary(false); }}>历史试跑 · {trialEntries.length}</button>}</>}>
+          actions={<>{dock === "run" && viewedRun?.phase === "running" && <Button variant="outline" size="sm" onClick={stopRun}>停止试跑</Button>}{dock === "run" && viewedRun?.phase !== "running" && <><button onClick={() => { const index = viewedRun?.groupNodeIds ? segments?.findIndex(segment => JSON.stringify(segment.nodeIds.filter(id => nodes.some(node => node.id === id && !isSplitOperator(node))).sort()) === JSON.stringify([...viewedRun.groupNodeIds!].sort())) : viewedRun?.groupIndex; if (index !== undefined && index >= 0 && segments?.[index]) { setTrialScope({ index, revision }); setTrialSample(clone(viewedRun!.sample)); setDock('setup'); setExpandedDock(true); } else launchSetup(); }}>{viewedRun?.groupIndex !== undefined ? '整组重新试跑' : '再次试跑'}</button></>}{!expandedDock && <button onClick={() => { setDock("history"); setExpandedDock(true); setLibrary(false); }}>历史试跑 · {trialEntries.length}</button>}</>}>
           {dock !== "validation" && <nav className="p2-trial-tabs" aria-label="试跑视图"><button aria-current={dock === "setup" ? "page" : undefined} onClick={launchSetup}>样本准备</button><button aria-current={dock === "run" ? "page" : undefined} disabled={!viewedRun} onClick={() => { setDock("run"); setExpandedDock(true); }}>试跑结果</button><button aria-current={dock === "history" ? "page" : undefined} onClick={() => setDock("history")}>历史试跑 · {trialEntries.length}</button></nav>}
 
-          <div className={`p2-dock-content${dock === "history" ? " p2-history-content" : ""}`}>{dock === "validation" ? <ValidationReview lean={lean} nodes={nodes} edges={edges} issues={issues} onFocus={focusNode} onRun={launchSetup} onAnalyze={() => openDiagnosis("validation")} onToggle={toggleDelivery} /> : dock === "history" ? <TrialRunHistory runs={trialEntries} selectedId={viewedRun?.id} onSelect={viewTrial} onEdit={editTrial} onDelete={removeTrial} storageError={storageError} /> : dock === "setup" ? <>
-            {trialIssues.length > 0 && <div className="p2-trial-blockers" role="status"><strong>配置尚未通过校验，暂不能开始试跑</strong>{trialIssues.map((issue, index) => <button key={`${issue.nodeId}-${index}`} onClick={() => issue.edgeId && (!issue.field || issue.primaryKey) ? openEdge(issue.edgeId) : focusNode(issue.nodeId, issue.field)}><AlertCircle size={14} /><span>{nodes.find((node) => node.id === issue.nodeId)?.data.label} · {issue.message}</span><ChevronRight size={13} /></button>)}<Button variant="outline" size="sm" onClick={() => validateDraft(true)}>重新校验</Button></div>}
+          <div className={`p2-dock-content${dock === "history" ? " p2-history-content" : ""}`}>{dock === "validation" ? <ValidationReview lean={lean} nodes={nodes} edges={edges} issues={issues} onFocus={focusNode} onRun={launchSetup} onAnalyze={(issue) => openDiagnosis("validation", { issue })} onToggle={toggleDelivery} /> : dock === "history" ? <TrialRunHistory runs={trialEntries} selectedId={viewedRun?.id} onSelect={viewTrial} onEdit={editTrial} onDelete={removeTrial} storageError={storageError} /> : dock === "setup" ? <>
+            {trialIssues.length > 0 && <div className="p2-trial-blockers" role="status"><strong>配置尚未通过校验，暂不能开始试跑</strong>{trialIssues.map((issue, index) => <div className="p2-diagnosis-entry-row" key={`${issue.nodeId}-${index}`}><button onClick={() => issue.edgeId && (!issue.field || issue.primaryKey) ? openEdge(issue.edgeId) : focusNode(issue.nodeId, issue.field)}><AlertCircle size={14} /><span>{nodes.find((node) => node.id === issue.nodeId)?.data.label} · {issue.message}</span><ChevronRight size={13} /></button><Button variant="outline" size="sm" onClick={() => openDiagnosis("validation", { issue })}>诊断此错误</Button></div>)}<Button variant="outline" size="sm" onClick={() => validateDraft(true)}>重新校验</Button></div>}
             {trialScope && segments && <div className="p2-callout" role="status"><strong>仅测试第 {trialScope.index + 1} 组</strong><p>已排除拆分算子和其他组，不验证完整链路。请为本组单独准备输入；当前草稿不变。{trialScope.revision !== revision && '草稿已修改，请重新选择试跑范围。'}</p><button onClick={() => setTrialDecisionOpen(true)}>重新选择测试范围</button></div>}
             <TrialCidInput resources={trialEntries.flatMap(item => { const resource = trialResource(item); return resource ? [resource] : []; })} onChange={sample => { setTrialSample(sample); setSampleInput(sample.id); }} onNotice={setNotice} />
             {trialScope && segments && <TrialManualInput fields={[...new Set(boundaries.filter(boundary => boundary.groupIndex === trialScope.index).flatMap(boundary => handoffSampleFields({ nodes, edges }, boundary)))]} onChange={setTrialSample} onNotice={setNotice} />}
-            <TrialSamplePreparation grouped={Boolean(trialScope && segments)} sample={trialSample} revision={revision} blocked={Boolean(trialIssues.length) || historyReady !== workspace.id} limitReached={!trialCapacity(trialEntries)} onChange={(sample) => { setTrialSample(sample); setSampleInput(sample ? String(sample.values.vid) : ""); }} onRun={startRun} onView={setSamplePreview} onNotice={setNotice} onLocalUrl={(url) => sampleUrls.current.push(url)} />
-          </> : viewedRun ? <><TrialResourceActions resource={viewedRun ? trialResource(viewedRun) : undefined} onNotice={setNotice} />{viewedRun.handoff && <details className="p2-handoff-snapshot"><summary>查看本轮输入接续（只读）</summary><p>主键：{viewedRun.handoff.primaryKey.field} = {String(viewedRun.handoff.primaryKey.value)}</p><p>完整画布：{viewedRun.canvasSnapshot?.nodes.length ?? viewedRun.nodes.length} 个节点 · 本轮仅执行所选组</p><pre>{JSON.stringify(viewedRun.handoff, null, 2)}</pre></details>}<TrialRunDetails nodes={viewedRun.nodes.map((node) => ({ ...node.data, id: node.id }))} records={viewedRun.records} sample={viewedRun.sample} phase={viewedRun.phase} revision={viewedRun.revision} stale={stale} selectedNodeId={runNodeId} onSelect={setRunNodeId} onFocus={focusNode} onView={setSamplePreview} onNotice={setNotice} /></> : null}</div>
+            {trialSample && sampleInputIssues.map((issue) => <div className="p2-diagnosis-entry-row p2-sample-diagnosis" key={issue.field}><span>{issue.message}</span><Button variant="outline" size="sm" onClick={() => openDiagnosis("sample", { issue, sample: trialSample })}>诊断此错误</Button></div>)}
+            <TrialSamplePreparation grouped={Boolean(trialScope && segments)} sample={trialSample} revision={revision} blocked={Boolean(trialIssues.length || sampleInputIssues.length) || historyReady !== workspace.id} limitReached={!trialCapacity(trialEntries)} onChange={(sample) => { setTrialSample(sample); setSampleInput(sample ? String(sample.values.vid) : ""); }} onRun={startRun} onView={setSamplePreview} onNotice={setNotice} onLocalUrl={(url) => sampleUrls.current.push(url)} />
+          </> : viewedRun ? <><TrialResourceActions resource={viewedRun ? trialResource(viewedRun) : undefined} onNotice={setNotice} />{viewedRun.handoff && <details className="p2-handoff-snapshot"><summary>查看本轮输入接续（只读）</summary><p>主键：{viewedRun.handoff.primaryKey.field} = {String(viewedRun.handoff.primaryKey.value)}</p><p>完整画布：{viewedRun.canvasSnapshot?.nodes.length ?? viewedRun.nodes.length} 个节点 · 本轮仅执行所选组</p><pre>{JSON.stringify(viewedRun.handoff, null, 2)}</pre></details>}<TrialRunDetails nodes={viewedRun.nodes.map((node) => ({ ...node.data, id: node.id }))} records={viewedRun.records} sample={viewedRun.sample} phase={viewedRun.phase} revision={viewedRun.revision} stale={stale} selectedNodeId={runNodeId} onSelect={setRunNodeId} onFocus={focusNode} onView={setSamplePreview} onNotice={setNotice} onDiagnose={(id, error) => openDiagnosis("trial", {
+              run: viewedRun, ...(error ? { issue: viewedRun.failures.find((issue) => issue.nodeId === id) ?? { nodeId: id, field: viewedRun.records[id]?.issueField, message: error } } : { nodeId: id }),
+            })} /></> : null}</div>
         </TrialDock>}
 
       </div>
@@ -1330,21 +1399,22 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     </main>
     {samplePreview && <Modal title="查看试跑资源" onClose={() => setSamplePreview(null)}><TrialSamplePreview sample={samplePreview} /></Modal>}
     {lean && versionsOpen && <Modal title="发布版本" onClose={() => setVersionsOpen(false)}><LocalVersions draftId={entry.id} /></Modal>}
-    {!lean && Object.entries(diagnosisWorkspaces).flatMap(([owner, entry]) => Object.values(entry.contexts).map((context) => <DiagnosisPanel key={`${owner}:${context.id}`} context={context} records={Object.values(entry.contexts)} visible={owner === workspace.id && diagnoserEnabled && diagnosisOpen && diagnosis?.id === context.id} draftRevision={entry.revision} references={entry.references[context.id] ?? []} liveNodeIds={entry.nodeIds}
+    {Object.entries(diagnosisWorkspaces).flatMap(([owner, entry]) => Object.values(entry.contexts).map((context) => <DiagnosisPanel key={`${owner}:${context.id}`} context={context} records={Object.values(entry.contexts)} visible={owner === workspace.id && diagnoserEnabled && diagnosisOpen && diagnosis?.id === context.id} draftRevision={entry.revision} references={entry.references[context.id] ?? []} liveNodeIds={entry.nodeIds}
       onAddReferences={(references) => setDiagnosisReferences((previous) => ({ ...previous, [context.id]: mergeNodeReferences(previous[context.id] ?? [], references) }))}
       onSelectRecord={(id) => { setDiagnosis(diagnoses[id]); setDiagnosisOpen(true); }}
       onRemoveReference={(key) => setDiagnosisReferences((previous) => ({ ...previous, [context.id]: (previous[context.id] ?? []).filter((item) => nodeReferenceKey(item) !== key) }))}
-      onMinimize={() => setDiagnosisOpen(false)} onViewErrors={() => {
+      onMinimize={() => setDiagnosisOpen(false)} onViewErrors={(nodeId) => {
         if (context.source === "trial") {
-          if (trialEntries.some((item) => item.id === context.id)) viewTrial(context.id);
+          if (trialEntries.some((item) => item.id === (context.trialId ?? context.id))) { viewTrial(context.trialId ?? context.id); if (nodeId) setRunNodeId(nodeId); }
           else setNotice("此轮试跑已不在当前草稿中，请查看对话保留的依据");
           return;
         }
+        if (context.source === "sample") { setDock("setup"); setExpandedDock(true); return; }
         if (revision !== context.revision) { setNotice("当前记录已成为历史快照，请在本对话的问题点与证据中查看当时的报错"); return; }
         setDock("validation"); setExpandedDock(true); setLibrary(false);
       }}
-      onFocus={(id, field) => { const node = nodes.find((item) => item.id === id); if (!node) { setNotice("该节点已从当前草稿移除，请对照诊断快照排查"); return; } focusNode(id, node.data.purpose === "understanding" && outputShape(node.data).some((item) => item.key === field || field?.endsWith(`.${item.key}`)) ? "AI输出结构" : field); }}
-      onApply={applyRepair} onUndo={undoRepair} onNotice={setNotice} />))}
+      onFocus={(id, field, direction) => { const node = nodes.find((item) => item.id === id); if (!node) { setNotice("该节点已从当前草稿移除，请对照诊断快照排查"); return; }  if (field && direction === "outputs") { focusNode(id, `outputs-${field}-row`); return; } focusNode(id, node.data.purpose === "understanding" && outputShape(node.data).some((item) => item.key === field || field?.endsWith(`.${item.key}`)) ? "AI输出结构" : field); }}
+      onApply={applyRepair} onRetry={retryRepairTrial} onUndo={undoRepair} onNotice={setNotice} trialRuns={trialEntries} onViewTrial={(id, nodeId) => { if (!trialEntries.some((item) => item.id === id)) { setNotice("原试跑记录不可用，可在这里查看保留的依据"); return; } viewTrial(id); if (nodeId) setRunNodeId(nodeId); }} onViewSample={setSamplePreview} />))}
     <footer className="p2-status-footer"><span>当前项目 · {new URLSearchParams(window.location.search).get('project') || '用户工作流草稿'}</span><span>{lean ? "本地交互原型 · 试跑采用演示执行数据 · 不提交生产任务" : "复制节点引用：选中节点后 Ctrl/Cmd+C　缩放：滚轮"}</span></footer>
     {trialDecisionOpen && <Modal title="拆分工作流如何试跑" onClose={() => setTrialDecisionOpen(false)}><TrialScopeSelection groups={(segments ?? []).map(segment => ({ labels: segment.labels, available: segment.nodeIds.some(id => nodes.some(node => node.id === id && !isSplitOperator(node))) }))} onSelect={selectTrialGroup} onClose={() => setTrialDecisionOpen(false)} onExecutor={() => { setTrialDecisionOpen(false); openLocalPublish('trial'); }} /></Modal>}
     {trialLimitOpen && <Modal title="试跑记录已满" onClose={() => setTrialLimitOpen(false)}><p>当前草稿已达到 {TRIAL_LIMIT} 条试跑记录上限。请前往历史试跑，删除不再需要的记录后再开始。</p><p>已保留的记录需先取消保留，才能删除。当前样本和配置会保留。</p><div className="p2-history-dialog-actions"><Button variant="outline" onClick={() => setTrialLimitOpen(false)}>暂不清理</Button><Button onClick={() => { setTrialLimitOpen(false); setDock('history'); setExpandedDock(true); setLibrary(false); }}>前往历史试跑</Button></div></Modal>}

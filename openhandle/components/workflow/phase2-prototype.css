@@ -428,3 +428,19 @@
 .p2-basic-library-list > button[draggable=true] { cursor: grab; }
 .p2-basic-library-list > button[draggable=true]:active { cursor: grabbing; }
 .p2-basic-library-list .p2-basic-library-actions { display: flex; flex: none; align-items: center; gap: 3px; }
+.p2-diagnosis-entry-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.p2-diagnosis-entry-row>.p2-issue-row{flex:1;min-width:0}
+.p2-diagnosis-entry-row>button:last-child{flex-shrink:0}
+.p2-sample-diagnosis{margin:8px 0;color:var(--p2-red,#a4262c)}
+
+.p2-diagnosis-sample{display:grid;gap:4px;padding:10px;background:#f6f8fb;border-radius:6px;overflow-wrap:anywhere}
+.p2-diagnosis-sample button{margin-top:3px}
+.p2-diagnosis-suggestions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.p2-diagnosis-suggestions button{padding:3px 8px;color:#255d92;background:#f2f7fe;border:1px solid #d7e6f8;border-radius:5px;font-size:12px;text-align:left}
+.p2-diagnosis-suggestions button:hover{background:#e5f0ff}
+.p2-repair-preview{display:grid;gap:3px;padding:8px 10px;margin:7px 0 12px;background:#f2f7fc;border-radius:6px;color:#425970;font-size:12px}
+.p2-repair-status{display:grid;gap:6px;padding:10px;margin:12px 0;border:1px solid #e2e9f1;border-radius:6px;background:#fafcfe}
+.p2-repair-status>div:not(.p2-acceptance-actions){display:grid;grid-template-columns:64px minmax(0,1fr);gap:6px;font-size:12px}
+.p2-repair-status span>small{display:block}
+.p2-repair-status>.p2-evidence-link{margin-top:0}
+.p2-acceptance-actions button[aria-pressed=true]{border-color:#168bff;color:#126cc3}

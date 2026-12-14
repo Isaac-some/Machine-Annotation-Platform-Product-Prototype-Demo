@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getOperator, createNode } from "@/app/lib/workflow";
-import { createTrialSample, retainTrial, simulateTrial, trialResultNodes, trialOutputSummary, trialValueAt, type TrialNode } from "./trial-run";
+import { trialSampleInputIssues, createTrialSample, retainTrial, simulateTrial, trialResultNodes, trialOutputSummary, trialValueAt, type TrialNode } from "./trial-run";
 
 const sample = createTrialSample({ id: "video-a", name: "跑步视频.mov", source: "platform", type: "video/quicktime", previewUrl: "http://localhost/video.mov" });
 function node(id: string, operatorId: string, extra: Partial<TrialNode> = {}): TrialNode {
@@ -183,4 +183,17 @@ describe('uploaded local resources', () => {
     expect(records[ai.id].status).toBe('succeeded');
     expect(JSON.parse(JSON.stringify(local)).upload.path).toBe(local.upload?.path);
   });
+});
+
+it("identifies sample-specific input problems before a trial is created", () => {
+  const required = { key: "count", type: "Integer", required: true, semanticType: "number", cardinality: "one" };
+  const optional = { key: "comment", type: "String", required: false, semanticType: "text", cardinality: "one" };
+  const current = createTrialSample({ id: "input", source: "platform", name: "sample", type: "text/plain", previewUrl: "" });
+  expect(trialSampleInputIssues([required, optional], current)).toEqual([
+    { field: "count", message: "样本缺少必填字段 count" },
+  ]);
+  expect(trialSampleInputIssues([required, optional], { ...current, values: { count: "two" } })).toEqual([
+    { field: "count", message: "样本字段 count 的值不符合输入类型 Integer" },
+  ]);
+  expect(trialSampleInputIssues([required, optional], { ...current, values: { count: 2 } })).toEqual([]);
 });
