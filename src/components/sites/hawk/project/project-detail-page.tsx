@@ -9,7 +9,7 @@ import type { ColumnsType } from "antd/es/table";
 import { CREATED_AT_OPTIONS } from "../data/mock-projects";
 import { BATCH_STATUS_COLOR, WORKFLOW_OPTIONS, type BatchRow } from "../data/mock-batches";
 import { ExecutorComposer } from "../pipeline/executor-composer";
-import { publishedFlows, readWorkspace, saveExecutor, useWorkspace, writeWorkspace, matchesCreatedAt, WORKSPACE_KEY } from "../data/local-workspace";
+import { publishedFlows, readWorkspace, saveExecutor, useWorkspace, writeWorkspace, matchesCreatedAt } from "../data/local-workspace";
 import { BatchCreateDialog, CostDialog, ProjectEditDialog, ResourceDialogs } from "./project-dialogs";
 import { ProjectOtherBatches } from './project-other-batches';
 import { ProjectExecutors } from './project-executors';
@@ -17,6 +17,7 @@ import { readPmcBridge, pmcReturnUrl } from "../data/pmc-bridge";
 import { hasBlockingBatchIssues } from '../data/batch-common';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
+import { showDiagnosisHistory } from '../diagnoser';
 import { batchArtifacts, isDownloadable } from '../data/batch-artifacts';
 import { DOWNLOAD_BATCH_IDS } from '../data/batch-experience-demos';
 import { withBatchDownloadExamples } from '../data/batch-download-examples';
@@ -69,16 +70,6 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
     }).catch(error => { if (active) msg.error(error.message); });
     return () => { active = false; };
   }, [panel, permitted, msg]);
-  useEffect(() => {
-    try {
-      const current = readWorkspace();
-      const saved = localStorage.getItem(WORKSPACE_KEY);
-      if (saved && saved !== JSON.stringify(current)) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed.projects) && Array.isArray(parsed.groups) && Array.isArray(parsed.executors) && Array.isArray(parsed.batches)) writeWorkspace(current);
-      }
-    } catch { msg.error('项目关联保存失败，请检查浏览器存储空间'); }
-  }, [projectId, msg]);
   const rows = useMemo(() => workspace.batches.filter(row => !row.executorId && row.projectId === projectId && (!keyword.trim() || String(row.id).includes(keyword.trim()) || row.name.includes(keyword.trim())) && (!workflow || row.workflow === workflow) && (!statusFilter || row.status === statusFilter) && matchesCreatedAt(row.createdAt, createdAt)), [workspace.batches, projectId, keyword, workflow, statusFilter, createdAt]);
   const projectRows = workspace.batches.filter(row => row.projectId === projectId && !row.executorId);
   const downloadRows = projectRows.filter(row => selectedRowKeys.includes(row.id))
@@ -103,7 +94,7 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
     <Breadcrumb style={{ marginBottom: 8 }} items={[{ title: <a onClick={() => router.push("/hawk/project")}>项目管理</a> }, { title: "项目详情" }]} />
     {bridge && <Card size="small" style={{ marginBottom: 16 }}><Space wrap><Typography.Text>来自项目中枢 · 创建执行器后可回传关联批次与状态。只添加一条工作流即可创建单批次执行器。</Typography.Text><Button onClick={() => window.location.assign(pmcReturnUrl(bridge, { status: 'cancelled' }))}>取消并返回编排</Button></Space></Card>}
     <Typography.Title level={4} style={{ margin: "0 0 24px", fontSize: 20, lineHeight: "32px" }}>项目详情</Typography.Title>
-    <Card variant="borderless" title="基本信息" extra={<Space><Button type="link" onClick={() => setEditOpen(true)}>编辑</Button><Button type="text" icon={project.favorite ? <StarFilled style={{ color: "#faad14" }} /> : <StarOutlined />} onClick={() => { try { writeWorkspace({ ...workspace, projects: workspace.projects.map(row => row.id === projectId ? { ...row, favorite: !row.favorite } : row) }); } catch { msg.error("关注状态保存失败，请重试"); } }} /></Space>}>
+    <Card variant="borderless" title="基本信息" extra={<Space><Button type="link" onClick={() => showDiagnosisHistory(projectId)}>诊断记录</Button><Button type="link" onClick={() => setEditOpen(true)}>编辑</Button><Button type="text" icon={project.favorite ? <StarFilled style={{ color: "#faad14" }} /> : <StarOutlined />} onClick={() => { try { writeWorkspace({ ...workspace, projects: workspace.projects.map(row => row.id === projectId ? { ...row, favorite: !row.favorite } : row) }); } catch { msg.error("关注状态保存失败，请重试"); } }} /></Space>}>
       <Descriptions column={3} size="small"><Descriptions.Item label="项目名称">{project.name}</Descriptions.Item><Descriptions.Item label="项目负责人"><Tag color="blue">{project.owner}</Tag></Descriptions.Item><Descriptions.Item label="项目研发负责人">{(project.researchOwners ?? (project.researchOwner ? [project.researchOwner] : [])).map(name => <Tag color="green" key={name}>{name}</Tag>)}{!project.researchOwner && !project.researchOwners?.length && "-"}</Descriptions.Item><Descriptions.Item label="项目参与者">{project.participants.length ? project.participants.map(name => <Tag color="purple" key={name}>{name}</Tag>) : "-"}</Descriptions.Item><Descriptions.Item label="创建时间">{project.createdAt}</Descriptions.Item><Descriptions.Item label="项目预估金额"><Space size={4}><Tooltip title="按供应商参考价及当前已记录用量估算"><InfoCircleOutlined style={{ color: "#1677ff" }} /></Tooltip><strong>¥ {totalCost.toFixed(2)}</strong><EyeOutlined /><Button type="link" size="small" onClick={() => { setCostBatch(undefined); setCostOpen(true); }}>查看详情</Button></Space></Descriptions.Item></Descriptions>
     </Card>
     <Card variant="borderless" style={{ marginTop: 14, background: "#f5f9ff", border: "1px solid #d8e7fb" }} styles={{ body: { padding: "14px 18px" } }}><div style={{ display: "flex", alignItems: "center", gap: 16 }}><div style={{ border: "1px solid #b8c9de", borderRadius: 8, width: 44, height: 44, display: "grid", placeItems: "center" }}><DatabaseOutlined style={{ fontSize: 24, color: "#1677ff" }} /></div><div style={{ flex: 1 }}><Typography.Title level={5} style={{ margin: 0 }}>资源信息录入</Typography.Title><Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>交付研发可以为项目录入资源信息，配置物料类型、批次关联和字段映射</Typography.Paragraph></div><Space><Button onClick={() => setHistoryOpen(true)}>查看记录</Button><Button type="primary" icon={<PlusOutlined />} onClick={() => setResourceOpen(true)}>资源信息录入</Button></Space></div></Card>

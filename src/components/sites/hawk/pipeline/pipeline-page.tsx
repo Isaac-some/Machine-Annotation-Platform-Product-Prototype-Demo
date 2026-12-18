@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../../lib/demo-storage';
 
 /**
  * 工作流编排页（/hawk/pipeline）
@@ -173,15 +174,15 @@ export function PipelinePage() {
     const nextId = `workflow-${crypto.randomUUID()}`;
     const key = `annotation-demo.graph.${nextId}`;
     try {
-      const raw = localStorage.getItem(publishedGraphKey(source));
+      const raw = demoStorage.getItem(publishedGraphKey(source));
       if (!raw || !Array.isArray(JSON.parse(raw)?.nodes)) throw new Error('此历史工作流暂无可复制的发布快照');
       const draft: PipelineDraft = { id: nextId, name: `${source.name} · 新编排`, description: source.description, status: 'draft', outputs: [] };
-      localStorage.setItem(key, raw);
+      demoStorage.setItem(key, raw);
       const saved = await writeWorkspace({ ...current, groups: current.groups.map(item => item === group ? { ...item, drafts: [draft, ...item.drafts] } : item) });
       if (!saved) throw new Error('新工作流保存失败，请重试');
       router.push('/hawk/pipeline/editor?draft=' + encodeURIComponent(nextId) + (copyDemo && id === OPERATOR_COPY_SOURCE ? '&from=operator-copy' : ''));
     } catch (error) {
-      localStorage.removeItem(key);
+      demoStorage.removeItem(key);
       msg.error(error instanceof Error ? error.message : '复制失败，请重试');
     }
   };
@@ -241,7 +242,7 @@ export function PipelinePage() {
           <Space align="center" style={{ marginBottom: 10 }}>
             <ThunderboltOutlined style={{ color: "#1677ff" }} />
             <Typography.Text strong>本地执行器</Typography.Text>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>保存在本机，可刷新后继续</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>仅当前演示有效，刷新后恢复初始数据</Typography.Text>
           </Space>
           {executors.map((executor) => (
             <div key={executor.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid #f5f5f5" }}>
@@ -256,7 +257,7 @@ export function PipelinePage() {
       )}
 
       <WorkflowCreateDialog open={modalOpen} onClose={() => setModalOpen(false)}
-        onCreated={() => msg.success("Pipeline 已创建并保存到本机")} />
+        onCreated={() => msg.success("Pipeline 已创建并应用于本次演示")} />
 
       <style jsx global>{`
         .hawk-pipeline-page { padding: 20px; background: #fff; min-height: calc(100vh - 56px); }

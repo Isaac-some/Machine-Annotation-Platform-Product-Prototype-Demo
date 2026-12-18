@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
+require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename);
 const { blockedOnlineNodes, operatorComposeRestriction, operatorIsOnline, OFFLINE_CATALOGUE_OPERATOR, PREVIEW_OPERATOR } = require('../src/lib/operator-publication.ts');
 
 const handler = (id, operatorId) => ({ id, data: { operatorId } });

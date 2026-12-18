@@ -1,5 +1,6 @@
 "use client";
 
+import { Diagnoser } from "@/components/sites/hawk/diagnoser";
 import { DemoLauncher } from '@/components/sites/hawk/demo-launcher';
 import { DemoAccountProvider } from '@/components/sites/hawk/message-center';
 import dynamic from "next/dynamic";
@@ -16,5 +17,5 @@ const HawkShell = dynamic(() => import("@/components/sites/hawk/hawk-shell").the
 
 export function HawkShellClient({ children }: { children: React.ReactNode }) {
   const runtimeError = useWorkspaceRuntime();
-  return <DemoAccountProvider><HawkShell>{runtimeError && <Alert type="error" role="alert" message={runtimeError} />}{children}<DemoLauncher /></HawkShell></DemoAccountProvider>;
+  return <DemoAccountProvider><HawkShell>{runtimeError && <Alert type="error" role="alert" message={runtimeError} />}{children}<DemoLauncher /><Diagnoser /></HawkShell></DemoAccountProvider>;
 }

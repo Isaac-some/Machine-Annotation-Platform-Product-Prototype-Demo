@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../lib/demo-storage';
 
 import { createContext, useContext, useState, useSyncExternalStore } from 'react';
 import { BellOutlined, EllipsisOutlined, RightOutlined } from '@ant-design/icons';
@@ -21,7 +22,7 @@ const subscribe = (notify: () => void) => {
   };
 };
 function savePreference(key: string, value: string) {
-  localStorage.setItem(key, value);
+  demoStorage.setItem(key, value);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 const Account = createContext<AccountId>(DEFAULT_ACCOUNT);
@@ -29,7 +30,7 @@ export const useDemoAccount = () => useContext(Account);
 
 export function DemoAccountProvider({ children }: { children: React.ReactNode }) {
   const account = useSyncExternalStore(subscribe, () => {
-    const stored = localStorage.getItem(ACCOUNT_KEY);
+    const stored = demoStorage.getItem(ACCOUNT_KEY);
     return DEMO_ACCOUNTS.find(user => user.account === stored)?.account ?? DEFAULT_ACCOUNT;
   }, () => DEFAULT_ACCOUNT);
   return <Account.Provider value={account}>{children}</Account.Provider>;
@@ -61,7 +62,7 @@ function AccountMessages({ account }: { account: AccountId }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const key = `${READ_KEY}.${account}`;
-  const read = new Set(useSyncExternalStore(subscribe, () => localStorage.getItem(key) ?? '', () => '').split(',').filter(Boolean));
+  const read = new Set(useSyncExternalStore(subscribe, () => demoStorage.getItem(key) ?? '', () => '').split(',').filter(Boolean));
   const messages = visibleNotices(workspace, account);
   const unread = messages.filter(({ notice }) => !read.has(notice.id)).length;
   const rows = messages.filter(({ notice }) => filter === 'all' || (filter === 'platform' ? notice.scope === 'platform' : notice.scope !== 'platform'));
@@ -69,7 +70,7 @@ function AccountMessages({ account }: { account: AccountId }) {
 
   function setRead(ids: string[], isRead: boolean) {
     try {
-      const current = new Set((localStorage.getItem(key) ?? '').split(',').filter(Boolean));
+      const current = new Set((demoStorage.getItem(key) ?? '').split(',').filter(Boolean));
       ids.forEach(id => isRead ? current.add(id) : current.delete(id));
       savePreference(key, [...current].join(','));
     } catch {

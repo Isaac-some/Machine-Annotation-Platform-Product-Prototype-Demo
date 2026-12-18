@@ -1,4 +1,5 @@
 'use client';
+import { demoStorage } from '../../../../lib/demo-storage';
 
 import { useMemo, useSyncExternalStore } from 'react';
 import type { AccountId } from './message-center';
@@ -17,7 +18,7 @@ function subscribe(notify: () => void) {
 }
 
 function snapshot(account: AccountId) {
-  try { return localStorage.getItem(KEY_PREFIX + account) ?? EMPTY; }
+  try { return demoStorage.getItem(KEY_PREFIX + account) ?? EMPTY; }
   catch { return EMPTY; }
 }
 
@@ -35,6 +36,6 @@ export function useWorkflowFavorites(account: AccountId) {
 
 export function setWorkflowFavorite(account: AccountId, versionId: string, favorite: boolean) {
   const others = parseFavorites(snapshot(account)).filter(value => value !== versionId);
-  localStorage.setItem(KEY_PREFIX + account, JSON.stringify(favorite ? [versionId, ...others] : others));
+  demoStorage.setItem(KEY_PREFIX + account, JSON.stringify(favorite ? [versionId, ...others] : others));
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

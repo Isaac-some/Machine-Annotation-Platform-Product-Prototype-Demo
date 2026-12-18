@@ -1,3 +1,4 @@
+import { demoStorage } from '../../../../lib/demo-storage';
 import { DEMO_DRAFT, DEMO_FLOW, DEMO_WORKFLOW, OPERATOR_MAP_EVENT, OPERATOR_MAP_KEY, PREVIEW_OPERATOR, readOperatorMap } from '@/lib/operator-publication';
 import { readWorkspace, writeWorkspace } from './local-workspace';
 import type { PipelineDraft } from './mock-pipelines';
@@ -49,16 +50,16 @@ export async function prepareOperatorDemo(scenario: 'copy' | 'offline' | 'search
     ...((scenario === 'offline' || scenario === 'search') && !has(draft.id) ? [draft] : []),
   ];
   if (scenario === 'offline') {
-    const state = readOperatorMap(localStorage.getItem(OPERATOR_MAP_KEY));
+    const state = readOperatorMap(demoStorage.getItem(OPERATOR_MAP_KEY));
     if (state.operatorByCode?.[PREVIEW_OPERATOR]?.online !== false) {
-      localStorage.setItem(OPERATOR_MAP_KEY, JSON.stringify({ ...state, operatorByCode: { ...state.operatorByCode,
+      demoStorage.setItem(OPERATOR_MAP_KEY, JSON.stringify({ ...state, operatorByCode: { ...state.operatorByCode,
         [PREVIEW_OPERATOR]: { ...state.operatorByCode?.[PREVIEW_OPERATOR], online: false } } }));
       window.dispatchEvent(new Event(OPERATOR_MAP_EVENT));
     }
   }
   if (!newFlows.length) return;
-  if (!has(sourceID)) localStorage.setItem(published.graphKey!, JSON.stringify(graph(scenario === 'copy' ? 'demo.image.resize' : PREVIEW_OPERATOR)));
-  if (scenario === 'offline' && newFlows.includes(draft)) localStorage.setItem(`annotation-demo.graph.${DEMO_DRAFT}`, JSON.stringify(graph(PREVIEW_OPERATOR, true)));
+  if (!has(sourceID)) demoStorage.setItem(published.graphKey!, JSON.stringify(graph(scenario === 'copy' ? 'demo.image.resize' : PREVIEW_OPERATOR)));
+  if (scenario === 'offline' && newFlows.includes(draft)) demoStorage.setItem(`annotation-demo.graph.${DEMO_DRAFT}`, JSON.stringify(graph(PREVIEW_OPERATOR, true)));
   const groups = currentGroup
     ? workspace.groups.map(group => group === currentGroup ? { ...group, drafts: [...newFlows, ...group.drafts] } : group)
     : [{ project: project.name, projectId: project.id, drafts: newFlows }, ...workspace.groups];

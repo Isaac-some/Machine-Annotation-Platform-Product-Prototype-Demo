@@ -13,6 +13,7 @@ import { ExportDateTimePicker } from './export-date-time-picker';
 import { deliveredWindow, latestDeliveredEnd } from '../data/export-window';
 import { DEMO_ACCOUNTS } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
+import { exportErrorDiagnosis, showDiagnosis } from '../diagnoser';
 import './delivery.css';
 import './settings-dialog.css';
 
@@ -56,22 +57,17 @@ function JobStatus({ job }: { job: ExportJob }) {
   return <Tag color={job.status === 'succeeded' ? 'success' : job.status === 'failed' ? 'error' : 'processing'}>{job.status === 'succeeded' ? '导出成功' : job.status === 'failed' ? '导出失败' : EXPORT_PHASES[job.phase]}</Tag>;
 }
 function JobActions({ job, onError }: { job: ExportJob; onError: (message: string) => void }) {
+  const workspace = useWorkspace();
+  const batch = workspace.batches.find(item => item.id === job.batchId);
+  const diagnostic = batch ? exportErrorDiagnosis(batch,job) : null;
   const attempt = (fn: () => void) => { try { fn(); } catch (error) { onError(error instanceof Error ? error.message : '操作失败，请重试'); } };
-  return <Space>{job.status === 'succeeded' && <Button aria-label="下载文件" size="small" icon={<DownloadOutlined />} onClick={() => attempt(() => downloadDelivery(job))}>下载文件</Button>}{job.status === 'failed' && <Button size="small" onClick={() => attempt(() => writeWorkspace(retryExportJob(readWorkspace(), job.id)))}>重试导出</Button>}</Space>;
+  return <Space>{job.status === 'succeeded' && <Button aria-label="下载文件" size="small" icon={<DownloadOutlined />} onClick={() => attempt(() => downloadDelivery(job))}>下载文件</Button>}{job.status === 'failed' && <Button size="small" onClick={() => attempt(() => writeWorkspace(retryExportJob(readWorkspace(), job.id)))}>重试导出</Button>}{diagnostic && <Button size="small" onClick={()=>showDiagnosis(diagnostic)}>诊断此报错</Button>}</Space>;
 }
 export function BatchDeliveryStatus({ batchId }: { batchId: number }) {
-  const workspace = useWorkspace(), [msg, holder] = message.useMessage();
+  const workspace = useWorkspace();
   const batch = workspace.batches.find(item => item.id === batchId);
-  const jobs = (workspace.exportJobs ?? []).filter(item => item.batchId === batchId).toReversed();
-  const visible = jobs.filter(item => item.status !== 'succeeded');
-  return <>{holder}{batch?.finish?.phase === 'draining' && <Alert className="hawk-delivery-notice" type="info" showIcon message={`停止新派发，等待 ${batch.finish.inFlight} 条在途数据收尾；之后${DELIVERY_LABELS[batch.finish.mode]}`} />}
+  return <>{batch?.finish?.phase === 'draining' && <Alert className="hawk-delivery-notice" type="info" showIcon message={`停止新派发，等待 ${batch.finish.inFlight} 条在途数据收尾；之后${DELIVERY_LABELS[batch.finish.mode]}`} />}
     {batch?.finish?.note && <Alert className="hawk-delivery-notice" type="info" showIcon message={batch.finish.note} />}
-    {visible.slice(0, 2).map(job => <section key={job.id} className="hawk-export-activity" aria-label="导出进度">
-      <div><JobStatus job={job} /><span>{job.trigger === 'finish' ? '结束生成' : '主动导出'} · {job.members.length} 条 · {job.sorted ? '有序' : '不排序'}</span><JobActions job={job} onError={text => msg.error(text)} /></div>
-      {job.status === 'generating' && <Progress percent={job.progress} size="small" status="active" aria-label={`导出进度 ${job.progress}%`} />}
-      {job.error && job.status === 'failed' && <p role="alert">{job.error}；只重试文件生成，不重新处理数据。</p>}
-      {batch?.demoFinishFailure && job.trigger === 'finish' && job.status === 'failed' && <p>飞书通知预览（演示） · 交付文件生成失败，批次已恢复为「已完成」。</p>}
-    </section>)}
   </>;
 }
 

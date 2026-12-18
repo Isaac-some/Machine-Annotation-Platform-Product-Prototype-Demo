@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../../lib/demo-storage';
 
 import { useEffect, useState } from 'react';
 import { useSearchParams } from "next/navigation";
@@ -31,7 +32,7 @@ const BATCH_ACTIONS: Record<string, ExecutorAction> = { 开始: 'start', 暂停:
 function readPublishedGraphs(flows: PipelineDraft[]): Record<string, PublishedGraph | undefined> {
   return Object.fromEntries(flows.map(flow => {
     const key = flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`;
-    try { return [key, JSON.parse(localStorage.getItem(key) ?? 'null') as PublishedGraph | undefined]; }
+    try { return [key, JSON.parse(demoStorage.getItem(key) ?? 'null') as PublishedGraph | undefined]; }
     catch { throw new Error('发布版本快照损坏，请检查本机数据'); }
   }));
 }
@@ -189,8 +190,6 @@ export function ExecutorWorkbench() {
           runMode: executor.runMode,
           activeRunMs: executor.runMode === 'stream' ? (runtime?.started ? executor.stream?.stageActiveMs?.[viewedIndex] : 0) : undefined,
           showRunClock: executor.runMode === 'stream',
-          inputSource: viewedIndex ? `来自本执行器第 ${viewedIndex} 步 · Batch ${batches[viewedIndex - 1].id}` : '本次输入',
-          showInputSource: false,
           showBatchCaption: false,
           waiting: viewedIndex > 0 && !viewed.inputResource,
           inputEditable: viewedIndex === 0 && !runtime?.started,
@@ -216,7 +215,7 @@ export function ExecutorWorkbench() {
       const configured = configureExecutor(current, id, { ...values, count: latest.runtime?.started ? latest.inputCount! : values.count });
       const next = runtime?.started ? configured : setExecutorDelivery(configured, id, values.deliveryMode);
       if (!await writeWorkspace(next)) throw new Error('配置保存失败，原配置已保留，请重试');
-      setSettingsOpen(false); setTrialSummary(undefined); setStorageError(''); msg.success('输入及执行器配置已保存到本机');
+      setSettingsOpen(false); setTrialSummary(undefined); setStorageError(''); msg.success('输入及执行器配置已应用于本次演示');
     }} />}
     <Modal title="执行器输入资源" open={inputPreviewOpen} onCancel={() => setInputPreviewOpen(false)} footer={<Button onClick={() => setInputPreviewOpen(false)}>关闭</Button>}><Typography.Paragraph copyable style={{ overflowWrap: 'anywhere' }}>{executor.input}</Typography.Paragraph><Typography.Text type="secondary">本次执行器的初始输入；后续批次使用前一步成功产出。</Typography.Text></Modal>
   </div>;

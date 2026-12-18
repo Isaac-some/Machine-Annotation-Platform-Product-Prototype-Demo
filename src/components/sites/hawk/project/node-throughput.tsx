@@ -291,7 +291,7 @@ export function NodeThroughputDrawer({ batch, demo, longDemo, onSave, onClose }:
   return <Drawer title="节点运行详情" open width="min(1000px, 100vw)" onClose={onClose}
     classNames={{ body: 'hawk-throughput-drawer-body' }}
     footer={<div className="hawk-throughput-footer">
-      <span>{longDemo ? '演示数据 · 配置仅在当前页面保留' : demo ? '演示数据 · 应用后保存到本机' : ''}</span>
+      <span>{longDemo ? '演示数据 · 配置仅在当前页面保留' : demo ? '演示数据 · 应用后应用于本次演示' : ''}</span>
       <Space><Button onClick={onClose}>关闭</Button><Button type="primary" disabled={!editable || !changed || invalid}
         onClick={() => { if (onSave(draft)) onClose(); }}>应用配置</Button></Space>
     </div>}>

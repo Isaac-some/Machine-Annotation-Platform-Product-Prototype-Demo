@@ -1,10 +1,11 @@
+import { demoStorage } from '../../../src/lib/demo-storage';
 import { useMemo, useSyncExternalStore } from 'react';
 import { blockedOnlineNodes, OPERATOR_MAP_KEY, readCurrentOperatorMap, readOperatorMap, resolveLocalWorkflowReference, staticPublicationGraph, listedLocalFlows, WORKSPACE_KEY } from '../../../src/lib/operator-publication';
 import type { FlowDefinition } from '@/app/lib/workflow';
 import { flowSource } from './capability-catalog';
 import type { Capability } from './capability-search';
 
-const snapshot = () => localStorage.getItem(OPERATOR_MAP_KEY) ?? '{}';
+const snapshot = () => demoStorage.getItem(OPERATOR_MAP_KEY) ?? '{}';
 const subscribe = (listener: () => void) => {
   const onStorage = (event: StorageEvent) => { if (event.key === OPERATOR_MAP_KEY || event.key === WORKSPACE_KEY || event.key === null) listener(); };
   window.addEventListener('storage', onStorage);
@@ -48,7 +49,7 @@ export function localFlowDefinition(id: string, version: string): FlowDefinition
 }
 
 export function useListedLocalCandidates(): Capability[] {
-  const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(WORKSPACE_KEY), () => null);
+  const raw = useSyncExternalStore(subscribe, () => demoStorage.getItem(WORKSPACE_KEY), () => null);
   return useMemo(() => listedLocalFlows(raw).flatMap(flow => {
     const definition = localFlowDefinition('local-flow.' + flow.id, 'V' + (flow.version ?? 1));
     return definition ? [{ id: definition.id, name: definition.name, description: definition.description,

@@ -1,3 +1,4 @@
+import { demoStorage } from '../../../src/lib/demo-storage';
 import { useEffect, useRef, useState } from 'react';
 import { declaredOutputs, extractSegment, nextGraphVersion, type LocalGraph } from './local-publish-model';
 import { blockedOnlineNodes, readCurrentOperatorMap, WORKSPACE_KEY } from '../../../src/lib/operator-publication';
@@ -25,11 +26,11 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
     const publishParts = publication ? parts.map((part, index) => ({ ...part, ...publication.parts[index] })) : parts;
     if ((segments && !publishName.trim()) || publishParts.some(part => !part.name.trim())) { setError('请补全执行器名称和工作流名称'); return; }
     try {
-      const workspace = JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? 'null') as Workspace | null;
+      const workspace = JSON.parse(demoStorage.getItem(WORKSPACE_KEY) ?? 'null') as Workspace | null;
       if (!workspace?.groups) throw new Error('请从工作流列表打开编辑器后再发布');
       const stamp = Date.now();
       const versionPrefix = `annotation-demo.published.${draftId}.v`;
-      const rootVersion = nextGraphVersion(Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).flatMap(key => key?.startsWith(versionPrefix) ? [Number(key.slice(versionPrefix.length))] : []));
+      const rootVersion = nextGraphVersion(Array.from({ length: demoStorage.length }, (_, index) => demoStorage.key(index)).flatMap(key => key?.startsWith(versionPrefix) ? [Number(key.slice(versionPrefix.length))] : []));
       const flows: Flow[] = publishParts.map((part, index) => ({ id: segments ? `${draftId}-part-${stamp}-${index}` : draftId, name: segments ? part.name.trim() : (publishName.trim() || title || draftId), description: part.description.trim() || null, status: 'published', catalogueOnline: false, internalGroup: Boolean(segments), outputs: [] }));
       const group = workspace.groups.find(item => item.drafts.some(flow => flow.id === draftId));
       if (!group) throw new Error('没有可发布到的项目');
@@ -47,25 +48,25 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
         flow.publication = identity;
       });
       group.drafts = [...flows, ...group.drafts.filter(flow => !flows.some(next => next.id === flow.id))];
-      const graph = JSON.parse(localStorage.getItem('annotation-demo.graph.' + draftId) ?? 'null') as LocalGraph | null;
+      const graph = JSON.parse(demoStorage.getItem('annotation-demo.graph.' + draftId) ?? 'null') as LocalGraph | null;
       if (!graph) throw new Error('请先保存草稿再发布');
       const blocked = blockedOnlineNodes(graph, readCurrentOperatorMap(), resolveWorkflowReference);
       if (blocked.length) throw new Error(blocked[0].message);
       const nextGraphs = publishParts.map(part => segments ? extractSegment(graph, part.nodeIds) : graph);
       flows.forEach((flow, index) => { flow.outputs = declaredOutputs(nextGraphs[index]); });
       const rootSnapshotKey = `${versionPrefix}${rootVersion}`;
-      const previous = [...flows.flatMap(flow => ['annotation-demo.graph.' + flow.id, flow.graphKey!].map(key => ({ key, value: localStorage.getItem(key) }))), ...(segments ? [{ key: rootSnapshotKey, value: localStorage.getItem(rootSnapshotKey) }] : [])];
+      const previous = [...flows.flatMap(flow => ['annotation-demo.graph.' + flow.id, flow.graphKey!].map(key => ({ key, value: demoStorage.getItem(key) }))), ...(segments ? [{ key: rootSnapshotKey, value: demoStorage.getItem(rootSnapshotKey) }] : [])];
       const executorId = segments ? `executor-${stamp}` : undefined;
       if (executorId) workspace.executors.unshift({ id: executorId, projectId, purpose, sourceDraftId: draftId, name: publishName.trim(), description: publishParts.map(part => part.description).filter(Boolean).join('；'), source: 'canvas', flowIds: flows.map(flow => flow.id), flows, updatedAt: new Date().toISOString() });
       try {
         flows.forEach((flow, index) => {
-          localStorage.setItem('annotation-demo.graph.' + flow.id, JSON.stringify(nextGraphs[index]));
-          localStorage.setItem(flow.graphKey!, JSON.stringify(nextGraphs[index]));
+          demoStorage.setItem('annotation-demo.graph.' + flow.id, JSON.stringify(nextGraphs[index]));
+          demoStorage.setItem(flow.graphKey!, JSON.stringify(nextGraphs[index]));
         });
-        if (segments) localStorage.setItem(rootSnapshotKey, JSON.stringify({ ...graph, groupFlowIds: flows.map(flow => flow.publishedId) }));
-        localStorage.setItem(WORKSPACE_KEY, JSON.stringify(workspace));
+        if (segments) demoStorage.setItem(rootSnapshotKey, JSON.stringify({ ...graph, groupFlowIds: flows.map(flow => flow.publishedId) }));
+        demoStorage.setItem(WORKSPACE_KEY, JSON.stringify(workspace));
       } catch (failure) {
-        previous.forEach(item => { if (item.value === null) localStorage.removeItem(item.key); else localStorage.setItem(item.key, item.value); });
+        previous.forEach(item => { if (item.value === null) demoStorage.removeItem(item.key); else demoStorage.setItem(item.key, item.value); });
         throw failure;
       }
       submitted.current = true;
