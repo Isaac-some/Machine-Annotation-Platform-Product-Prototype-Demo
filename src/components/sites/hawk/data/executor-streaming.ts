@@ -3,7 +3,7 @@ import { prepareProductionObservation, freezeProductionObservation, productionCo
 import { observationCheckpoints, observationStep as percentStep, validateDemoCount } from './executor-observation';
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import { cloneWorkspace, beginBatchFinish, advanceBatchFinish } from './delivery';
-import { hasBlockingBatchIssues } from './batch-common';
+import { hasBlockingBatchIssues, processingProgress } from './batch-common';
 import type { RunTimeTrace } from './executor-run-time';
 import { prepareTimeObservation, recordTimeObservation, type TimeObservation, type ResourceTimeEvidence } from './executor-time-estimates';
 
@@ -308,6 +308,8 @@ export function retryStreamStage(w: LocalWorkspace, id: string, stageIndex: numb
 function queued(s: StreamRun) { return s.queues.some(q => q.length > 0); }
 function sync(w: LocalWorkspace, e: LocalExecutor) {
   const s = e.stream!, batches = batchesFor(w, e);
+  const processedAll = s.phase === 'completed' || (s.phase === 'review' && !s.stopReason
+    && s.admitted === e.inputCount && !queued(s) && (!s.source || s.source.closed));
   batches.forEach((b, i) => {
     const stage = s.stages[i]; b.total = i === 0 ? s.source?.totalKnown === false ? -1 : e.inputCount! : s.admitted === e.inputCount && ['review', 'completed'].includes(s.phase) ? stage.processed : -1;
     b.success = Math.max(0, stage.processed - stage.failed); b.failed = stage.failed; b.cost = `¥ ${(stage.costCents / 100).toFixed(2)}`;
@@ -316,9 +318,9 @@ function sync(w: LocalWorkspace, e: LocalExecutor) {
       nodeSeq: -1, rowkey: token.key, errorCode: 'DEMO_PROCESSING_FAILURE',
       message: '合成处理失败；可从本环节重试，未提供真实算子定位。',
     }));
-    b.progress = b.total > 0 ? Math.min(100, Math.round(stage.processed / b.total * 100)) : 0;
+    b.progress = b.total > 0 ? processingProgress(b) : 0;
     if (b.finish && s.endedIntake) return;
-    b.status = e.runtime!.state === 'paused' || s.pausedStages?.includes(i) ? '已暂停' : s.phase === 'draining' ? '收尾中' : s.phase === 'review' ? '已暂停' : s.phase === 'completed' ? '已完成' : '运行中';
+    b.status = e.runtime!.state === 'paused' || s.pausedStages?.includes(i) ? '已暂停' : s.phase === 'draining' ? '收尾中' : processedAll ? '已完成' : s.phase === 'review' ? '已暂停' : '运行中';
     b.inputResource = i ? `CID://stream/${e.id}/${batches[i - 1].id}` : e.input ?? '';
     b.nodes.forEach(node => { node.status = s.queues[i].length ? '处理中' : stage.processed ? '已完成' : '待处理'; if (b.status === '已暂停' && node.status !== '已完成') node.status = '已暂停'; node.cost = b.cost; });
   });

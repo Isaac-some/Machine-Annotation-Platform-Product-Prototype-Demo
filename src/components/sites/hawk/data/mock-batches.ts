@@ -1,4 +1,4 @@
-import type { BatchRetry, AlarmState } from './batch-common';
+import { processingProgress, type BatchRetry, type AlarmState } from './batch-common';
 import type { DeliveryMode, ResultRecord } from './delivery';
 
 /**
@@ -12,8 +12,7 @@ export type BatchStatus =
   | "已暂停"
   | "已完成"
   | "已导出"
-  | "已结束"
-  | "部分失败";
+  | "已结束";
 
 /** 状态 pill 颜色（对齐源站：已导出=绿字浅绿底） */
 export const STATUS_PILL: Record<BatchStatus, { color: string; bg: string }> = {
@@ -24,7 +23,6 @@ export const STATUS_PILL: Record<BatchStatus, { color: string; bg: string }> = {
   已完成: { color: "#45bb0c", bg: "#f2ffeb" },
   已导出: { color: "#45bb0c", bg: "#f2ffeb" },
   已结束: { color: "#531dab", bg: "#f9f0ff" },
-  部分失败: { color: "#ff4d4f", bg: "#fff2f0" },
 };
 
 /** 节点状态色（对齐源站 flowNode：已完成=绿 #42B724/#F3F8EF） */
@@ -147,23 +145,22 @@ function seedBatches(): BatchRow[] {
     number, // success
     number, // failed
     number, // filtered
-    number, // progress
     string, // createdAt
   ]> = [
-    [5801, 234, "草船借箭·首批", "flow.qianlicaochuan@2", "运行中", 34000, 31240, 118, 642, 91, "2026-10-16 11:27:06"],
-    [5799, 234, "草船借箭·复核", "flow.qianlicaochuan@1", "初始化", -1, -1, -1, -1, -1, "2026-10-16 11:24:56"],
-    [5788, 233, "温酒斩华雄", "flow.wenjiuma@1", "已完成", 12000, 11982, 6, 12, 100, "2026-10-13 12:26:45"],
-    [5776, 232, "三英战吕布·已导出批次", "resource_import.common.import", "已导出", 1, 1, 0, 0, 100, "2026-10-16 10:53:32"],
-    [5765, 232, "连环计·铁索分段", "flow.lianhuanji@3", "运行中", 15600, 8830, 220, 310, 57, "2026-10-11 09:41:02"],
-    [5750, 231, "辕门射戟·靶点核验", "flow.yuanmen@1", "已完成", 900, 898, 1, 1, 100, "2026-10-10 10:30:57"],
-    [5742, 230, "青梅煮酒·对饮记录", "flow.zhulun@2", "部分失败", 5200, 4980, 190, 30, 96, "2026-09-30 12:18:31"],
-    [5733, 229, "过五关·第一关", "flow.guowuguan@1", "已结束", 5000, 4870, 96, 34, 100, "2026-09-29 17:34:20"],
-    [5721, 228, "水淹七军·水位采集", "flow.shuiyan@1", "初始化", -1, -1, -1, -1, -1, "2026-09-28 10:22:19"],
-    [5710, 227, "借东风·风向观测", "flow.jiedongfeng@2", "运行中", 3100, 3066, 9, 25, 99, "2026-09-25 15:47:58"],
-    [5704, 226, "空城计·城门巡检", "flow.kongchengji@1", "已完成", 7700, 7695, 3, 2, 100, "2026-09-19 08:31:44"],
-    [5692, 225, "七擒七纵·第肆轮", "flow.qiqin@7", "部分失败", 14000, 13200, 640, 160, 94, "2026-09-12 14:09:26"],
+    [5801, 234, "草船借箭·首批", "flow.qianlicaochuan@2", "运行中", 34000, 31240, 118, 642, "2026-10-16 11:27:06"],
+    [5799, 234, "草船借箭·复核", "flow.qianlicaochuan@1", "初始化", -1, -1, -1, -1, "2026-10-16 11:24:56"],
+    [5788, 233, "温酒斩华雄", "flow.wenjiuma@1", "已完成", 12000, 11982, 6, 12, "2026-10-13 12:26:45"],
+    [5776, 232, "三英战吕布·已导出批次", "resource_import.common.import", "已导出", 1, 1, 0, 0, "2026-10-16 10:53:32"],
+    [5765, 232, "连环计·铁索分段", "flow.lianhuanji@3", "运行中", 15600, 8830, 220, 310, "2026-10-11 09:41:02"],
+    [5750, 231, "辕门射戟·靶点核验", "flow.yuanmen@1", "已完成", 900, 898, 1, 1, "2026-10-10 10:30:57"],
+    [5742, 230, "青梅煮酒·对饮记录", "flow.zhulun@2", "已完成", 5200, 4980, 190, 30, "2026-09-30 12:18:31"],
+    [5733, 229, "过五关·第一关", "flow.guowuguan@1", "已完成", 5000, 4870, 96, 34, "2026-09-29 17:34:20"],
+    [5721, 228, "水淹七军·水位采集", "flow.shuiyan@1", "初始化", -1, -1, -1, -1, "2026-09-28 10:22:19"],
+    [5710, 227, "借东风·风向观测", "flow.jiedongfeng@2", "已完成", 3100, 3066, 9, 25, "2026-09-25 15:47:58"],
+    [5704, 226, "空城计·城门巡检", "flow.kongchengji@1", "已完成", 7700, 7695, 3, 2, "2026-09-19 08:31:44"],
+    [5692, 225, "七擒七纵·第肆轮", "flow.qiqin@7", "已完成", 14000, 13200, 640, 160, "2026-09-12 14:09:26"],
   ];
-  return defs.map(([id, projectId, name, workflow, status, total, success, failed, filtered, progress, createdAt]) => ({
+  return defs.map(([id, projectId, name, workflow, status, total, success, failed, filtered, createdAt]) => ({
     id,
     projectId,
     name,
@@ -173,8 +170,8 @@ function seedBatches(): BatchRow[] {
     success,
     failed,
     filtered,
-    progress,
-    cost: progress >= 0 ? "¥ 0.00" : "-",
+    progress: processingProgress({ total, success, failed, filtered }),
+    cost: total >= 0 ? "¥ 0.00" : "-",
     createdAt,
     updatedAt: createdAt,
     material: ["图片", "视频", "音频", "3D模型"][id % 4],
@@ -227,7 +224,6 @@ export const BATCH_STATUS_COLOR: Record<BatchStatus, string> = {
   已完成: "success",
   已导出: "success",
   已结束: "default",
-  部分失败: "error",
 };
 
 export const MATERIAL_OPTIONS = ["图片", "视频", "音频", "3D模型", "其他"];

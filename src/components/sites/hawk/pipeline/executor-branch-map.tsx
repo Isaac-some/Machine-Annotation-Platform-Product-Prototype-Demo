@@ -1,7 +1,7 @@
 "use client";
 
 import { Tooltip } from 'antd';
-import { BranchesOutlined, CheckOutlined, PauseOutlined, FlagFilled, CloseOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, PauseOutlined, FlagFilled } from '@ant-design/icons';
 import { workflowTopology, type WorkflowLink } from '../data/executor-topology';
 import type { PipelineDraft } from '../data/mock-pipelines';
 import { STATUS_PILL, type BatchRow } from '../data/mock-batches';
@@ -13,7 +13,6 @@ function pointIcon({ status, reached }: PointState) {
   if (reached) return <FlagFilled />;
   if (status === '已完成' || status === '已导出') return <CheckOutlined />;
   if (status === '已暂停') return <PauseOutlined />;
-  if (status === '部分失败') return <CloseOutlined />;
 }
 
 export function ExecutorBranchMap({ flows, links, active, rowStep = 36, rowOffset = 18, onSelect, states, onRelay }: {

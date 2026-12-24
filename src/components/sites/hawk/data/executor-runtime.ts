@@ -9,7 +9,7 @@ import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import type { BatchNode, BatchRow } from './mock-batches';
 import { publishedFlowId } from './mock-pipelines';
 import { batchSuccessRate, executorSettings, validateExecutorSettings, type ExecutorSettings } from './executor-settings';
-import { hasBlockingBatchIssues } from './batch-common';
+import { hasBlockingBatchIssues, processingProgress } from './batch-common';
 
 export type PublishedGraph = { nodes: { id: string; data: { operatorId: string; kind?: string; label: string; readOnly?: boolean; config?: Record<string, unknown> } }[]; edges?: { source: string; target: string }[] };
 export type ExecutorAction = 'start' | 'pause' | 'resume' | 'end' | 'confirm' | 'retry' | 'finish-batch';
@@ -169,7 +169,11 @@ export function changeExecutorState(workspace: LocalWorkspace, id: string, actio
   const now = timestamp();
   if (action === 'end') {
     runtime.state = 'ended';
-    batches.slice(runtime.currentIndex).forEach(item => { item.status = '已结束'; item.updatedAt = now; item.nodes.forEach(node => { if (node.status === '处理中') node.status = '待处理'; }); });
+    batches.slice(runtime.currentIndex).forEach(item => {
+      if (item.status === '已完成' || item.status === '已导出') return;
+      item.status = '已结束'; item.updatedAt = now;
+      item.nodes.forEach(node => { if (node.status === '处理中') node.status = '待处理'; });
+    });
     return next;
   }
   if (action === 'start' && !batch.simulation) { batch.simulation = { legacySuccess: Math.max(0, batch.success) }; batch.results ??= []; }
@@ -195,7 +199,8 @@ function awaitConfirmation(executor: LocalExecutor, batch: BatchRow, reason: str
   const runtime = executor.runtime!;
   runtime.state = 'waiting'; runtime.phase = 'review'; runtime.reason = reason;
   runtime.urgent = executorSettings(executor.settings).urgentReminder;
-  batch.status = '已暂停';
+  // Waiting for an executor decision does not undo completed batch processing.
+  batch.status = batch.progress === 100 && processingProgress(batch) === 100 ? '已完成' : '已暂停';
 }
 
 function evaluateResult(workspace: LocalWorkspace, executor: LocalExecutor, batch: BatchRow) {
@@ -272,7 +277,7 @@ export function tickExecutor(workspace: LocalWorkspace, id: string, observedProc
     batch.updatedAt = now;
     return next;
   }
-  if (runtime.phase === 'review' || batch.status === '部分失败' || batch.nodes.some(node => node.status === '失败')) {
+  if (runtime.phase === 'review' || batch.status === '已完成' || batch.nodes.some(node => node.status === '失败')) {
     if (batch.progress < 100) awaitConfirmation(executor, batch, '节点执行异常，当前进度已保留，请人工核对后处理。');
     else evaluateResult(next, executor, batch);
     batch.updatedAt = now; return next;

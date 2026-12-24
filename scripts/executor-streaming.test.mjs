@@ -99,6 +99,21 @@ test('no cost ceiling is valid and zero deliverables never create a unit-cost es
   get(w).stream.demoOutcome = 'zero'; get(w).streamPolicy.maxRetries = 0; w = tick(w, 200);
   const s = get(w).stream; assert.equal(s.phase, 'completed'); assert.equal(s.stages.at(-1).outputs, 0); assert.equal(s.predicted, undefined);
 });
+test('a finite legacy stream can await failure review while its fully processed batches are complete', () => {
+  let w = started();
+  // Earlier finite runs carry a fixed input count without a continuous source descriptor.
+  delete get(w).stream.source;
+  get(w).stream.demoOutcome = 'zero';
+  w = tick(w, 100);
+  const e = get(w);
+  assert.equal(e.runtime.state, 'waiting');
+  assert.equal(e.stream.phase, 'review');
+  const terminal = w.batches.find(batch => batch.id === e.runtime.batchIds.at(-1));
+  assert.ok(terminal.failed > 0);
+  assert.equal(terminal.failureDetails.length, terminal.failed);
+  assert.equal(terminal.progress, 100);
+  assert.equal(terminal.status, '已完成');
+});
 test('legacy per-output cost bounds are ignored and cannot block stream startup', () => {
   const w = fresh(), policy = get(w).streamPolicy;
   assert.equal(get(w, 'phase2-live').streamPolicy.unitCostMin, undefined);
@@ -333,6 +348,7 @@ test('reaching the output goal pauses without starting any new automatic retry',
   w = tick(w, 100); const e = get(w);
   assert.equal(e.stream.admitted, before.admitted); assert.equal(e.stream.retryRound, 0);
   assert(e.stream.failures.length); assert.equal(e.stream.phase, 'review');
+  assert.equal(w.batches.find(batch => batch.id === e.runtime.batchIds[0]).status, '已暂停');
   const after = w.batches.flatMap(b => b.results ?? []).map(r => r.id);
   assert(results.every(id => after.includes(id))); assert.equal(new Set(after).size, after.length);
 });

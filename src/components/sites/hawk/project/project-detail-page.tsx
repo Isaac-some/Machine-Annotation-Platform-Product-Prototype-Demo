@@ -14,7 +14,8 @@ import { BatchCreateDialog, CostDialog, ProjectEditDialog, ResourceDialogs } fro
 import { ProjectOtherBatches } from './project-other-batches';
 import { ProjectExecutors } from './project-executors';
 import { readPmcBridge, pmcReturnUrl } from "../data/pmc-bridge";
-import { hasBlockingBatchIssues } from '../data/batch-common';
+import { finishStandaloneBatch } from '../data/workspace-runtime';
+import { canFinishBatch, canRetryBatch, hasBlockingBatchIssues, prepareBatchRetry } from '../data/batch-common';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
 import { showDiagnosisHistory } from '../diagnoser';
@@ -75,7 +76,6 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
   const downloadRows = projectRows.filter(row => selectedRowKeys.includes(row.id))
     .map(row => ({ id: row.id, name: row.name, files: batchArtifacts(row, workspace.exportJobs ?? []) }));
   const canDownloadSelected = downloadRows.some(row => row.files.some(isDownloadable));
-  const allowed = (row: BatchRow, op: string) => !row.executorId && (op === "开始" ? row.status === "初始化" && !hasBlockingBatchIssues(row) : op === "暂停" ? row.status === "运行中" : op === "启动" ? row.status === "已暂停" && !hasBlockingBatchIssues(row) : op === "结束" ? ["运行中", "已暂停"].includes(row.status) : row.status === "部分失败");
   const numeric = (value: number) => value.toLocaleString();
   const columns: ColumnsType<BatchRow> = [
     { title: "批次ID", dataIndex: "id", width: 80 },
@@ -117,6 +117,15 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
   </div>;
 }
 
+function allowed(row: BatchRow, op: string) {
+  if (row.executorId || row.finish || row.retryTask && row.retryTask.phase !== "done") return false;
+  if (op === "开始") return row.status === "初始化" && !hasBlockingBatchIssues(row);
+  if (op === "暂停") return row.status === "运行中";
+  if (op === "启动") return row.status === "已暂停" && !hasBlockingBatchIssues(row);
+  if (op === "结束") return canFinishBatch(row);
+  return op === "重试" && canRetryBatch(row);
+}
+
 function BatchOperationDialog({ operation, onClose, onSaved }: { operation: { ids: number[]; op: string } | null; onClose: () => void; onSaved: () => void }) {
   const workspace = useWorkspace(); const [op, setOp] = useState<string | null>(null); const [msg, holder] = message.useMessage();
   const selectedOp = op ?? operation?.op ?? "暂停";
@@ -124,7 +133,20 @@ function BatchOperationDialog({ operation, onClose, onSaved }: { operation: { id
     if (!operation) return;
     if (workspace.batches.some(row => operation.ids.includes(row.id) && row.executorId)) { msg.error("执行器批次请前往工作台统一操作"); return; }
     if (["开始", "启动"].includes(selectedOp) && workspace.batches.some(row => operation.ids.includes(row.id) && hasBlockingBatchIssues(row))) { msg.error("所选批次存在未解决的批次级问题，无法开始或启动"); return; }
-    const statuses: Record<string, BatchRow["status"]> = { "开始": "运行中", "启动": "运行中", "暂停": "已暂停", "结束": "已结束", "重试": "运行中" };
-    try { const timestamp = new Date().toLocaleString("sv-SE", { hour12: false }); writeWorkspace({ ...workspace, batches: workspace.batches.map(row => operation.ids.includes(row.id) ? { ...row, status: statuses[selectedOp], updatedAt: timestamp } : row) }); setOp(null); onSaved(); msg.success("本地状态已保存，未执行真实任务"); } catch { msg.error("状态保存失败，请重试"); }
+    if (workspace.batches.some(row => operation.ids.includes(row.id) && !allowed(row, selectedOp))) {
+      msg.error("所选批次当前无法执行该操作，请检查状态和失败数据"); return;
+    }
+    try {
+      const timestamp = new Date().toLocaleString("sv-SE", { hour12: false });
+      const next = selectedOp === "结束"
+        ? operation.ids.reduce((current, id) => finishStandaloneBatch(current, id), workspace)
+        : { ...workspace, batches: workspace.batches.map((row): BatchRow => {
+          if (!operation.ids.includes(row.id)) return row;
+          if (selectedOp === "重试") return { ...prepareBatchRetry(row, row.nodes[0].seq), updatedAt: timestamp };
+          return { ...row, status: selectedOp === "暂停" ? "已暂停" : "运行中", updatedAt: timestamp };
+        }) };
+      writeWorkspace(next);
+      setOp(null); onSaved(); msg.success("本地状态已保存，未执行真实任务");
+    } catch { msg.error("状态保存失败，请重试"); }
   }}>{holder}<Typography.Paragraph>已选择 {operation?.ids.length ?? 0} 个批次。本操作仅演示状态变化，不连接后端或生成处理结果。</Typography.Paragraph><Select value={selectedOp} onChange={setOp} options={["开始", "暂停", "启动", "结束", "重试"].map(value => ({ value }))} style={{ width: "100%" }} /></Modal>;
 }

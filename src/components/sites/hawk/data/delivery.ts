@@ -1,3 +1,4 @@
+import { processingProgress } from './batch-common';
 import { workflowTopology } from './executor-topology';
 import type { LocalWorkspace } from './local-workspace';
 import type { BatchRow } from './mock-batches';
@@ -99,6 +100,16 @@ export function tickExportJobs(workspace: LocalWorkspace, now = Date.now()): Loc
     job.phase = job.progress === 100 ? 'done' : job.sorted && job.progress < 60 ? 'sorting' : 'writing';
     if (job.progress === 100) {
       job.status = 'succeeded'; job.resource = `local-demo://exports/${job.id}.csv`; attempt.finishedAt = now;
+      // A failed final export can be retried from the history after its finish task was cleared.
+      // A manual snapshot, or an older delivery superseded by a new one, cannot close the batch.
+      if (job.trigger !== 'finish' || job.range.kind !== 'all') return;
+      const batch = next.batches.find(row => row.id === job.batchId);
+      if (!batch || batch.finish || batch.status !== '已完成' || batch.retryTask && batch.retryTask.phase !== 'done') return;
+      const latest = next.exportJobs!.filter(item => item.batchId === batch.id && item.trigger === 'finish').at(-1);
+      if (job === latest && (!batch.results || batch.results.length === job.members.length)) {
+        batch.status = '已导出';
+        batch.deliveryResource = job.resource;
+      }
     }
   });
   return next;
@@ -146,9 +157,9 @@ export function advanceBatchFinish(workspace: LocalWorkspace, batch: BatchRow, n
     const executor = workspace.executors.find(e => e.id === batch.executorId);
     if (!(executor?.branchRun || executor?.runMode === 'stream')) appendCompletedResults(batch, now);
     batch.nodes.forEach(node => { if (node.status === '处理中') node.status = '已完成'; });
-    batch.progress = batch.total > 0 ? Math.min(100, Math.round((batch.success + Math.max(0, batch.failed) + Math.max(0, batch.filtered)) / batch.total * 100)) : 0;
+    batch.progress = processingProgress(batch);
     if (finish.mode === 'none' || !(batch.results?.length)) {
-      finish.phase = 'done'; batch.status = '已结束';
+      finish.phase = 'done'; batch.status = batch.progress === 100 ? '已完成' : '已结束';
       finish.note = finish.mode === 'none' ? '未生成交付文件；处理结果保留，可主动导出' : batch.results === undefined ? '历史结果缺少逐条记录，未生成新文件；原交付文件保留' : '没有可交付的成功结果，未生成文件';
       return true;
     }

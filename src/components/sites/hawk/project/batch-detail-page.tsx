@@ -14,7 +14,7 @@ import { withDeliveryExamples } from '../data/delivery-examples';
 import { enableSimulation, finishStandaloneBatch } from '../data/workspace-runtime';
 import "./batch-detail.css";
 import { BatchNodeConfigDrawer, NodeThroughputDrawer } from "./node-throughput";
-import { hasBlockingBatchIssues, prepareBatchRetry } from '../data/batch-common';
+import { canFinishBatch, canRetryBatch, hasBlockingBatchIssues, prepareBatchRetry } from '../data/batch-common';
 import { BatchCommonControls } from './batch-common-controls';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
@@ -317,7 +317,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     if (execution) { execution.onAction(action); return; }
     try {
       if (action === '结束') { writeWorkspace(finishStandaloneBatch(readWorkspace(), batch.id)); return; }
-      if (action === '重试' && (batch.status === '已暂停' || batch.status === '部分失败')) {
+      if (action === '重试') {
         const current = readWorkspace();
         const latest = current.batches.find(row => row.id === batch.id);
         if (!latest?.nodes.length) { msg.warning('没有可重试的节点'); return; }
@@ -327,7 +327,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       }
       if ((action === '开始' || action === '启动') && hasBlockingBatchIssues(batch)) { msg.error('请先修复批次总体问题并重新校验'); return; }
       const target = { ...batch, nodes: batch.nodes.map(node => ({ ...node, status: action === '暂停' && node.status !== '已完成' ? '已暂停' as const : node.status })), status, updatedAt: new Date().toISOString() };
-      if (action === '开始' || action === '启动' || action === '重试') {
+      if (action === '开始' || action === '启动') {
         enableSimulation(target);
         if (target.total < 1) { msg.warning('请先配置有效的输入数量'); return; }
       }
@@ -338,8 +338,8 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     { title: "开始", icon: <PlayCircleOutlined />, enabled: batch.status === "初始化" && !hasBlockingBatchIssues(batch), status: "运行中" },
     { title: "暂停", icon: <PauseCircleOutlined />, enabled: batch.status === "运行中", status: "已暂停" },
     { title: "启动", icon: <PlayCircleOutlined />, enabled: batch.status === "已暂停" && !hasBlockingBatchIssues(batch), status: "运行中" },
-    { title: "结束", icon: <StopOutlined />, enabled: !batch.finish && ["运行中", "已暂停", "部分失败", "已完成"].includes(batch.status), status: "已结束" },
-    { title: "重试", icon: <RedoOutlined />, enabled: !batch.finish && (!batch.retryTask || batch.retryTask.phase === "done") && ["已暂停", "部分失败", "已结束"].includes(batch.status) && batch.failed > 0, status: "运行中" },
+    { title: "结束", icon: <StopOutlined />, enabled: canFinishBatch(batch), status: "已结束" },
+    { title: "重试", icon: <RedoOutlined />, enabled: canRetryBatch(batch), status: "运行中" },
   ] as const;
   const costNode = typeof costTarget === "number" ? batch.nodes.find(node => node.seq === costTarget) : undefined;
   const costRows = typeof costTarget === "number" ? batch.nodeCostResources?.[costTarget] ?? [] : batch.costResources ?? [];
@@ -402,7 +402,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
           const d = sameRow ? "M" + startX + " " + startY + " H" + endX : "M" + startX + " " + startY + " V" + (startY + 40) + " H" + endX + " V" + endY;
           return <g key={node.seq}><path d={d} fill="none" stroke="#475569" strokeWidth="1.4" strokeDasharray="4 4" strokeLinejoin="round" /><circle cx={startX} cy={startY} r={4.5} fill="#334155" /><circle cx={endX} cy={endY} r={4.5} fill="#334155" /></g>;
         })}</svg>
-        {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} selected={configNodeSeq === node.seq} onConfigure={() => { setThroughputOpen(false); setConfigNodeSeq(node.seq); }} retryEnabled={!execution && !batch.finish && batch.failed > 0 && ["已暂停", "部分失败"].includes(batch.status)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
+        {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} selected={configNodeSeq === node.seq} onConfigure={() => { setThroughputOpen(false); setConfigNodeSeq(node.seq); }} retryEnabled={!execution && canRetryBatch(batch)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
       </div>
       <div className="hawk-batch-zoom"><Button aria-label="缩小画布" type="text" size="small" icon={<MinusOutlined />} onClick={() => zoom(scale - 0.1)} /><span>{Math.round(scale * 100)}%</span><Button aria-label="放大画布" type="text" size="small" icon={<PlusOutlined />} onClick={() => zoom(scale + 0.1)} /><Button aria-label="适应画布" type="text" size="small" icon={<ExpandOutlined />} onClick={fitView} /></div>
       <BatchDiagnosisButton projectId={batch.projectId} batchId={batch.id} />

@@ -186,7 +186,7 @@ const exampleFlows: LocalExecutor['flows'] = ['数据整理', '格式复核'].ma
 }));
 const exampleBatches: BatchRow[] = exampleFlows.map((flow, index) => ({
   id: 5886 + index, executorId, projectId: 234, name: `草船借箭 · ${flow.name}`,
-  workflow, status: index === 0 ? '已完成' : '部分失败', total: 12,
+  workflow, status: '已完成', total: 12,
   success: index === 0 ? 12 : 9, failed: index === 0 ? 0 : 3, filtered: 0,
   progress: 100, cost: '¥ 0.00', createdAt: '2026-12-03 10:03:00', updatedAt: '2026-12-03 10:18:00',
   material: '其他', notice: '飞书消息', inputResource: 'CID://notification-demo',
@@ -233,7 +233,10 @@ export function withAsyncNoticeExamples(workspace: LocalWorkspace): LocalWorkspa
     id: 'export-notification-demo', requestId: 'notification-demo-export', batchId: batch.id, batchName: batch.name,
     executorId, step: 2, intermediate: false, trigger: 'finish', range: { kind: 'all' },
     sorted: true, snapshotAt: exampleTime('10:23'), actor: '刘备（liubei）',
-    members: [{ id: 'demo-delivery-1', batchId: batch.id, inputOrder: 1, completedAt: exampleTime('10:15'), values: { result: '合成交付示例' } }],
+    members: Array.from({ length: batch.success }, (_, index) => ({
+      id: `demo-delivery-${index + 1}`, batchId: batch.id, inputOrder: index + 1,
+      completedAt: exampleTime('10:15'), values: { result: '合成交付示例' },
+    })),
     status: 'failed', phase: 'writing', progress: 80, error,
     attempts: [{ startedAt: exampleTime('10:23'), finishedAt: at, error }],
   };
