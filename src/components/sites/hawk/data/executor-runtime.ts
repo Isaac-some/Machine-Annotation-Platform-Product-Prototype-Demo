@@ -1,3 +1,5 @@
+import { applyBranchAction, branchLimitBlocks, tickBranchRun } from './executor-branch-run';
+import { mappingIssue, topologyIssue, workflowTopology } from './executor-topology';
 import { validateStreamInput, type CidSourceKind, endStream } from './executor-streaming';
 import { validateDemoCount } from './executor-observation';
 import { startStream, tickStream, validateStreamPolicy, setStreamLimits, resumeStream, streamRunBlockReason, type StreamPolicy } from './executor-streaming';
@@ -36,20 +38,21 @@ export function initializeExecutor(workspace: LocalWorkspace, id: string, snapsh
   }
   const next = copy(workspace);
   const executor = next.executors.find(item => item.id === id)!;
-  let serial = Math.max(5899, ...next.batches.map(batch => batch.id));
+  const { root, parents } = workflowTopology(executor);
+  const firstId = Math.max(5899, ...next.batches.map(batch => batch.id)) + 1;
   const now = timestamp();
   const batches = executor.flows.map((flow, index): BatchRow => ({
-    id: ++serial, projectId: executor.projectId ?? 0, executorId: executor.id,
+    id: firstId + index, projectId: executor.projectId ?? 0, executorId: executor.id,
     name: flow.name, workflow: publishedFlowId(flow), status: '初始化',
-    total: index === 0 && executor.inputCount ? executor.inputCount : -1,
+    total: index === root && executor.inputCount ? executor.inputCount : -1,
     success: 0, failed: 0, filtered: 0, progress: 0, cost: '¥ 0.00',
     createdAt: now, updatedAt: now, material: '其他', notice: '飞书消息',
-    inputResource: index === 0 ? executor.input ?? '' : '',
-    inputFromBatchId: index ? serial - 1 : undefined,
+    inputResource: index === root ? executor.input ?? '' : '',
+    inputFromBatchId: parents[index] === undefined ? undefined : firstId + parents[index]!,
     nodes: orderedNodes(snapshots[flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`]),
     graphKey: flow.graphKey, outputFields: [...flow.outputs], deliveryMode: executor.deliveryMode ?? 'sorted', results: [], simulation: {},
   }));
-  executor.runtime = { batchIds: batches.map(batch => batch.id), currentIndex: 0, state: 'ready', phase: 'processing', started: false };
+  executor.runtime = { batchIds: batches.map(batch => batch.id), currentIndex: root, state: 'ready', phase: 'processing', started: false };
   next.batches.push(...batches);
   return next;
 }
@@ -66,7 +69,7 @@ export function setExecutorInput(workspace: LocalWorkspace, id: string, resource
   const next = copy(workspace);
   const target = next.executors.find(item => item.id === id)!;
   target.input = resource.trim(); target.inputCount = count;
-  const first = executorBatches(next, target)[0];
+  const first = executorBatches(next, target)[workflowTopology(target).root];
   if (!first) throw new Error('请先添加工作流');
   first.inputResource = target.input; first.total = count; first.updatedAt = timestamp();
   return next;
@@ -76,7 +79,7 @@ export function setExecutorInput(workspace: LocalWorkspace, id: string, resource
 export function configureExecutor(workspace: LocalWorkspace, id: string, input: { resource: string; count: number; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy; cidSourceKind?: CidSourceKind }): LocalWorkspace {
   const original = workspace.executors.find(item => item.id === id);
   if (!original?.runtime) throw new Error('请先暂停，再调整输入及执行器配置');
-  if (original.runtime.started && original.runMode === 'stream') {
+  if (original.runtime.started && original.runMode === 'stream' && !original.links) {
     const unchanged = input.resource === original.input && input.count === original.inputCount && input.resourceType === original.resourceType && (input.cidSourceKind ?? original.cidSourceKind) === original.cidSourceKind && (input.runMode ?? original.runMode) === original.runMode && JSON.stringify(input.settings) === JSON.stringify(executorSettings(original.settings));
     if (!unchanged) throw new Error('执行已开始，只能修改运行限制；输入和其他生产配置已锁定');
     const before = original.streamPolicy!, after = input.streamPolicy;
@@ -86,6 +89,7 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
     }
     return setStreamLimits(workspace, id, { costLimitCents: after.costLimitCents, inputLimit: after.inputLimit, waitingReminderEnabled: after.waitingReminderEnabled, waitingNormalMinutes: after.waitingNormalMinutes, waitingUrgentMinutes: after.waitingUrgentMinutes, targetOutputCount: after.targetOutputCount });
   }
+  if (original.runtime.started && original.links) throw new Error('首次启动后请在分支与成本中调整运行限制');
   if (original.runtime.state === 'running') throw new Error('请先暂停，再调整输入及执行器配置');
   validateExecutorSettings(input.settings);
   if (original.runtime.started && (input.runMode ?? original.runMode ?? 'batch') !== (original.runMode ?? 'batch')) throw new Error('首次启动后运行方式已锁定');
@@ -100,7 +104,7 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
   if (!original.runtime.started) {
     executor.cidSourceKind = input.cidSourceKind;
     executor.resourceType = input.resourceType;
-    executorBatches(next, executor)[0].material = { video: '视频', image: '图片', audio: '音频', other: '其他' }[input.resourceType];
+    executorBatches(next, executor)[workflowTopology(executor).root].material = { video: '视频', image: '图片', audio: '音频', other: '其他' }[input.resourceType];
   }
   return next;
 }
@@ -108,7 +112,16 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
 export function canExecutorAction(workspace: LocalWorkspace, executor: LocalExecutor, action: ExecutorAction): boolean {
   const runtime = executor.runtime;
   if (!runtime) return false;
+  if (action === 'start' && executor.links && (topologyIssue(executor.flows, executor.links) || mappingIssue(executor))) return false;
   const batches = executorBatches(workspace, executor);
+  if (executor.links) {
+    if (action === 'start') return runtime.state === 'ready' && Boolean(executor.input) && Boolean(executor.inputCount) &&
+      (executor.runMode !== 'stream' || Boolean(executor.streamPolicy && /^cid:\/\//i.test(executor.input ?? ''))) && !batches.some(hasBlockingBatchIssues);
+    if (action === 'pause') return runtime.state === 'running' && !executor.branchRun?.stopping;
+    if (action === 'resume') return runtime.state === 'paused' && !branchLimitBlocks(executor).length && !batches.some(hasBlockingBatchIssues);
+    if (action === 'end') return runtime.state === 'paused' && Boolean(executor.branchRun);
+    return false;
+  }
   if (executor.runMode === 'stream') {
     if (action === 'end') return ['paused', 'waiting'].includes(runtime.state) && executor.stream?.phase !== 'draining' && !executor.stream?.stageRecovery && !executor.stream?.endedIntake;
     if (action === 'start') return runtime.state === 'ready' && Boolean(executor.input && executor.streamPolicy) && !batches.some(hasBlockingBatchIssues);
@@ -129,6 +142,7 @@ export function canExecutorAction(workspace: LocalWorkspace, executor: LocalExec
 export function changeExecutorState(workspace: LocalWorkspace, id: string, action: ExecutorAction): LocalWorkspace {
   const original = workspace.executors.find(item => item.id === id);
   if (!original || !canExecutorAction(workspace, original, action)) throw new Error(action === 'start' ? '请先配置有效的本次输入' : '当前执行状态不支持此操作');
+  if (original.links) return applyBranchAction(workspace, id, action);
   if (original.runMode === 'stream' && action === 'end') return endStream(workspace, id);
   if (original.runMode === 'stream' && action === 'start') return startStream(workspace, id);
   if (original.runMode === 'stream' && action === 'resume') return resumeStream(workspace, id);
@@ -201,6 +215,10 @@ function evaluateResult(workspace: LocalWorkspace, executor: LocalExecutor, batc
 /** A deterministic local demonstration, advancing only while the page is open. */
 export function tickExecutor(workspace: LocalWorkspace, id: string, observedProcessingMs = 0, observedAt?: number): LocalWorkspace {
   const original = workspace.executors.find(item => item.id === id);
+  if (original?.links) {
+    if (original.runtime?.state === 'running') return tickBranchRun(workspace, id, observedProcessingMs, observedAt ?? Date.now());
+    return workspace;
+  }
   if (original?.runMode === 'stream') return tickStream(workspace, id, observedProcessingMs, observedAt);
   if (original?.runtime?.state !== 'running') return workspace;
   const next = copy(workspace);
@@ -272,6 +290,10 @@ export function cloneExecutor(workspace: LocalWorkspace, sourceId: string, optio
     return JSON.parse(JSON.stringify(options.includeConfiguration ? flow : published)) as typeof flow;
   });
   const cloned: LocalExecutor = { id, name: options.name.trim(), description: `克隆自 ${source.name}`, projectId: source.projectId, source: source.source, clonedFrom: sourceId, flowIds: flows.map(f => f.id), flows,
+    links: source.links?.map(link => ({ ...link })),
+    fieldMappings: options.includeConfiguration ? structuredClone(source.fieldMappings) : undefined,
+    branchTargets: options.includeConfiguration ? structuredClone(source.branchTargets) : undefined,
+    totalTarget: options.includeConfiguration ? source.totalTarget : undefined,
     runMode: options.includeConfiguration ? source.runMode ?? 'batch' : 'batch', settings: options.includeConfiguration ? source.settings && { ...source.settings } : undefined,
     concurrency: options.includeConfiguration ? source.concurrency : undefined,
     deliveryMode: options.includeConfiguration ? source.deliveryMode : undefined, notification: options.includeConfiguration && source.notification ? { ...source.notification } : undefined,

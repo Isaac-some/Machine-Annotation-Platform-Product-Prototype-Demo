@@ -1,6 +1,6 @@
 import { demoStorage } from '../../../src/lib/demo-storage';
 import { useEffect, useRef, useState } from 'react';
-import { declaredOutputs, extractSegment, nextGraphVersion, type LocalGraph } from './local-publish-model';
+import { extractSegment, nextGraphVersion, workflowFieldContract, type LocalGraph } from './local-publish-model';
 import { blockedOnlineNodes, readCurrentOperatorMap, WORKSPACE_KEY } from '../../../src/lib/operator-publication';
 import { currentPrototypePublisher, type WorkflowPublication } from '../../../src/lib/prototype-account';
 import { resolveWorkflowReference } from './operator-availability';
@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
-type Flow = { id: string; name: string; description: string | null; status: 'published' | 'draft'; catalogueOnline?: boolean; internalGroup?: boolean; catalogue?: { name: string; description: string; type: string; domain: string }; outputs: string[]; version?: number; publishedId?: string; graphKey?: string; publication?: WorkflowPublication };
+type Flow = { id: string; name: string; description: string | null; status: 'published' | 'draft'; catalogueOnline?: boolean; internalGroup?: boolean; catalogue?: { name: string; description: string; type: string; domain: string }; outputs: string[]; inputs?: ReturnType<typeof workflowFieldContract>['inputs']; outputDefinitions?: ReturnType<typeof workflowFieldContract>['outputDefinitions']; version?: number; publishedId?: string; graphKey?: string; publication?: WorkflowPublication };
 type Group = { project: string; projectId?: number; drafts: Flow[] };
 type Workspace = { groups: Group[]; projects: { id: number; name: string }[]; executors: Record<string, unknown>[] };
 type Publication = { name: string; parts: { name: string; description: string }[] };
@@ -53,7 +53,12 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
       const blocked = blockedOnlineNodes(graph, readCurrentOperatorMap(), resolveWorkflowReference);
       if (blocked.length) throw new Error(blocked[0].message);
       const nextGraphs = publishParts.map(part => segments ? extractSegment(graph, part.nodeIds) : graph);
-      flows.forEach((flow, index) => { flow.outputs = declaredOutputs(nextGraphs[index]); });
+      flows.forEach((flow, index) => {
+        const contract = workflowFieldContract(nextGraphs[index]);
+        flow.inputs = contract.inputs;
+        flow.outputDefinitions = contract.outputDefinitions;
+        flow.outputs = contract.outputDefinitions.map(field => field.name);
+      });
       const rootSnapshotKey = `${versionPrefix}${rootVersion}`;
       const previous = [...flows.flatMap(flow => ['annotation-demo.graph.' + flow.id, flow.graphKey!].map(key => ({ key, value: demoStorage.getItem(key) }))), ...(segments ? [{ key: rootSnapshotKey, value: demoStorage.getItem(rootSnapshotKey) }] : [])];
       const executorId = segments ? `executor-${stamp}` : undefined;

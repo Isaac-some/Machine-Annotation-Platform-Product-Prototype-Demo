@@ -1,0 +1,35 @@
+.hawk-executor-branch-map { position: relative; flex: none; margin-inline: 4px; color: #7c22f4; }
+.hawk-executor-branch-map svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.hawk-executor-branch-map path { fill: none; stroke: #d1d2d9; stroke-width: 2; }
+.hawk-executor-branch-map path[data-highlight="true"] { stroke: currentColor; }
+.hawk-branch-point {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  color: #bfc1cc;
+  background: #fff;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+.hawk-branch-point[data-main="true"], .hawk-branch-point[aria-pressed="true"] { color: #7c22f4; }
+.hawk-branch-point[data-terminal="true"]::after, .hawk-branch-point[aria-pressed="true"]::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: inherit;
+}
+.hawk-branch-point:hover, .hawk-branch-point:focus-visible {
+  color: #7c22f4;
+  transform: translate(-50%, -50%) scale(1.2);
+  box-shadow: 0 0 0 4px #7c22f419;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hawk-branch-point { transition: none; }
+}

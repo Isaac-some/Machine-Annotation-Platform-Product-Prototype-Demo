@@ -13,6 +13,9 @@ export interface PipelineDraft {
   internalGroup?: boolean;
   description: string | null;
   outputs: string[];
+  inputs?: import('./executor-topology').FieldDefinition[];
+  outputDefinitions?: import('./executor-topology').FieldDefinition[];
+  product?: { kind: string; unit: string };
   version?: number;
   publishedId?: string;
   graphKey?: string;

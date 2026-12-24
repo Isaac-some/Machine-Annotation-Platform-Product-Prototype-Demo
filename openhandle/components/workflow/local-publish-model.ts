@@ -66,6 +66,14 @@ export function extractSegment(graph: LocalGraph, nodeIds: string[]): LocalGraph
   return { nodes: [terminal(startId, 'control.start', 20, '开始'), ...nodes, terminal(endId, 'control.result', (nodes.length + 1) * 180, '结束')], edges: [...internal, ...nodes.filter(node => !internal.some(edge => edge.target === node.id)).map(node => edge(startId, node.id)), ...nodes.filter(node => !internal.some(edge => edge.source === node.id)).map(node => edge(node.id, endId))], revision: 1 };
 }
 
+export function workflowFieldContract(graph: LocalGraph) {
+  const entry = graph.nodes.find(node => node.data.operatorId === 'control.start');
+  const inputs = entry ? configuredFields(entry.data, 'outputs') : [];
+  const outputs = workflowOutputFields(graph.nodes.map(node => ({ id: node.id, ...node.data, outputs: configuredFields(node.data, 'outputs') })), graph.edges);
+  const definition = (field: OperatorField) => ({ name: field.key, type: field.type, required: field.required });
+  return { inputs: inputs.filter(field => !field.system).map(definition), outputDefinitions: outputs.map(definition) };
+}
+
 export function declaredOutputs(graph: LocalGraph): string[] {
-  return workflowOutputFields(graph.nodes.map(node => ({ id: node.id, ...node.data, outputs: configuredFields(node.data, "outputs") })), graph.edges).map(field => field.key);
+  return workflowFieldContract(graph).outputDefinitions.map(field => field.name);
 }
