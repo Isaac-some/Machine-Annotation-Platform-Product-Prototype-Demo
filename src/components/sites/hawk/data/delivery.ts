@@ -1,3 +1,4 @@
+import { workflowTopology } from './executor-topology';
 import type { LocalWorkspace } from './local-workspace';
 import type { BatchRow } from './mock-batches';
 
@@ -27,7 +28,9 @@ export function rangeLabel(range: ExportRange): string {
 }
 export function hasDownstream(workspace: LocalWorkspace, batchId: number): boolean {
   const batch = workspace.batches.find(item => item.id === batchId);
-  const ids = workspace.executors.find(item => item.id === batch?.executorId)?.runtime?.batchIds ?? [];
+  const executor = workspace.executors.find(item => item.id === batch?.executorId);
+  const ids = executor?.runtime?.batchIds ?? [];
+  if (executor?.links) return Boolean(workflowTopology(executor).children[ids.indexOf(batchId)]?.length);
   return workspace.batches.some(item => item.inputFromBatchId === batchId) || (ids.includes(batchId) && ids.indexOf(batchId) < ids.length - 1);
 }
 export function deliveryLocked(batch: BatchRow): boolean {
@@ -140,7 +143,8 @@ export function advanceBatchFinish(workspace: LocalWorkspace, batch: BatchRow, n
   if (finish.phase === 'draining') {
     batch.success = Math.max(0, batch.success) + finish.inFlight; finish.inFlight = 0;
     // Stream results already carry one-to-many output identities; never synthesize rows from successful input counts.
-    if (workspace.executors.find(e => e.id === batch.executorId)?.runMode !== 'stream') appendCompletedResults(batch, now);
+    const executor = workspace.executors.find(e => e.id === batch.executorId);
+    if (!(executor?.branchRun || executor?.runMode === 'stream')) appendCompletedResults(batch, now);
     batch.nodes.forEach(node => { if (node.status === '处理中') node.status = '已完成'; });
     batch.progress = batch.total > 0 ? Math.min(100, Math.round((batch.success + Math.max(0, batch.failed) + Math.max(0, batch.filtered)) / batch.total * 100)) : 0;
     if (finish.mode === 'none' || !(batch.results?.length)) {

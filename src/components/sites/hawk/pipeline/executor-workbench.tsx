@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/lib/demo-navigation";
 import { Alert, Button, Empty, message, Modal, Space, Tag, Typography } from 'antd';
 import { ArrowLeftOutlined, CheckCircleOutlined, PauseOutlined, PlayCircleOutlined, SettingOutlined } from '@ant-design/icons';
-import { readWorkspace, useWorkspace, writeWorkspace, WORKSPACE_RESUME_EVENT } from '../data/local-workspace';
+import { readWorkspace, useWorkspace, writeWorkspace, WORKSPACE_RESUME_EVENT, type LocalExecutor } from '../data/local-workspace';
 import { canExecutorAction, changeExecutorState, executorBatches, initializeExecutor, configureExecutor, type ExecutorAction, type PublishedGraph } from '../data/executor-runtime';
 import type { PipelineDraft } from '../data/mock-pipelines';
 import { STATUS_PILL, type BatchRow } from '../data/mock-batches';
@@ -14,11 +14,16 @@ import { withDeliveryExamples } from '../data/delivery-examples';
 import { setExecutorDelivery } from '../data/delivery';
 import { BatchDetailPanel } from '../project/batch-detail-page';
 import { ExecutorProductionCalculator } from './executor-production-calculator';
-import { ExecutorConfiguration } from './executor-configuration';
+import { ExecutorConfiguration, type ExecutorConfigurationSection } from './executor-configuration';
 import { executorSettings, batchSuccessRate } from '../data/executor-settings';
 import './executor-workbench.css';
 import { retryStreamStage, toggleStreamStage, streamLimitBlocks } from '../data/executor-streaming';
 import { ExecutorStreamPanel, ExecutorCloneButton } from './executor-stream-panel';
+import { branchCostLimit, branchLimitBlocks, toggleBranchStage } from '../data/executor-branch-run';
+import { mappingIssue, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowLinks, workflowTopology } from '../data/executor-topology';
+import { phase3PublishedGraphs, withPhase3Example } from '../data/phase3-examples';
+import { ExecutorBranchMap } from './executor-branch-map';
+import { ExecutorBranchOverview, money } from './executor-branch-settings';
 import { withPhase2Examples } from '../data/phase2-examples';
 import { resumeProductionForecast } from '../data/executor-resume-forecast';
 import { pmcReturnUrl } from '../data/pmc-bridge';
@@ -29,25 +34,44 @@ import { DemoAccountSelect, MessageCenter, useDemoAccount } from '../message-cen
 const STATES = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' } as const;
 const BATCH_ACTIONS: Record<string, ExecutorAction> = { 开始: 'start', 暂停: 'pause', 启动: 'resume', 结束: 'finish-batch' };
 
+function costPerProduct(executor: LocalExecutor) {
+  const run = executor.branchRun;
+  if (!run) return undefined;
+  const count = totalProducts(executor, run.stages.map(stage => stage.products));
+  return count ? run.cost / count : undefined;
+}
+
+function formatLimits(value: string, executor: LocalExecutor) {
+  const limits = JSON.parse(value) as { totalCost?: number; branchUnitLimits?: Record<string, number> };
+  return [
+    `合计 ${limits.totalCost === undefined ? '未设置' : money(limits.totalCost)}`,
+    ...Object.entries(limits.branchUnitLimits ?? {}).map(([id, amount]) => `${executor.flows.find(flow => flow.id === id)?.name ?? id} ${money(amount)}/条`),
+  ].join(' · ');
+}
+
 function readPublishedGraphs(flows: PipelineDraft[]): Record<string, PublishedGraph | undefined> {
+  const examples = phase3PublishedGraphs();
   return Object.fromEntries(flows.map(flow => {
     const key = flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`;
-    try { return [key, JSON.parse(demoStorage.getItem(key) ?? 'null') as PublishedGraph | undefined]; }
+    try {
+      const saved = JSON.parse(demoStorage.getItem(key) ?? 'null') as PublishedGraph | undefined;
+      return [key, saved ?? examples[key]];
+    }
     catch { throw new Error('发布版本快照损坏，请检查本机数据'); }
   }));
 }
 
-export function ExecutorWorkbench() {
+export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const router = useRouter();
   const query = useSearchParams();
-  const id = query.get('id') ?? '';
+  const id = query.get('id') ?? initialId ?? '';
   const example = query.get('example');
-  const showExample = example === 'delivery' || example === 'phase2';
+  const showExample = example === 'delivery' || example === 'phase2' || example === 'phase3';
   useEffect(() => {
     if (!showExample) return;
-    const current = readWorkspace(), next = example === 'phase2' ? withPhase2Examples(current) : withDeliveryExamples(current);
+    const current = readWorkspace(), next = example === 'phase3' ? withPhase3Example(current, id) : example === 'phase2' ? withPhase2Examples(current) : withDeliveryExamples(current);
     if (next !== current) writeWorkspace(next);
-  }, [showExample, example]);
+  }, [showExample, example, id]);
   const workspace = useWorkspace();
   const account = useDemoAccount();
   const found = workspace.executors.find(item => item.id === id);
@@ -56,7 +80,11 @@ export function ExecutorWorkbench() {
   const awaitingDemo = Boolean(executor?.stream?.demoPlayback?.awaitingStart);
   const requestedBatch = query.get('batchId');
   const [viewedBatchId, setViewedBatchId] = useState<number | null>(requestedBatch === null ? null : Number(requestedBatch));
-  const [settingsOpen, setSettingsOpen] = useState(query.get('panel') === 'configuration');
+  const [settingsSection, setSettingsSection] = useState<ExecutorConfigurationSection | null>(
+    query.get('panel') === 'configuration' ? 'input' : query.get('panel') === 'branch-config' ? 'execution' : null,
+  );
+  const [branchCostOpen, setBranchCostOpen] = useState(false);
+  const [informationOpen, setInformationOpen] = useState(query.get('panel') === 'details');
   const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
   const [limitCalculatorOpen, setLimitCalculatorOpen] = useState(false);
   const [trialSummary, setTrialSummary] = useState<string>();
@@ -91,7 +119,24 @@ export function ExecutorWorkbench() {
   const viewed = batches.find(batch => batch.id === viewedBatchId) ?? current;
   const viewedIndex = viewed ? batches.findIndex(batch => batch.id === viewed.id) : 0;
   const back = executor.projectId ? `/hawk/project/detail/${executor.projectId}?tab=${executor.purpose === 'trial' ? 'others' : 'executors'}` : '/hawk/pipeline';
-  const openInput = () => setSettingsOpen(true);
+  const branchMode = Boolean(executor.links);
+  const branchRun = executor.branchRun;
+  const branchStage = branchRun?.stages[viewedIndex];
+  const topology = workflowTopology(executor);
+  const mappingError = branchMode && !runtime?.started ? mappingIssue(executor) : undefined;
+  const openInput = () => setSettingsSection('input');
+  const saveTemplate = async () => {
+    try {
+      const latest = readWorkspace();
+      if (!await writeWorkspace(saveExecutorTemplate(latest, latest.executors.find(item => item.id === id)!))) throw new Error('模板保存失败');
+      msg.success('已保存到项目模板');
+    } catch (error) { msg.error(error instanceof Error ? error.message : '模板保存失败'); }
+  };
+  const changeBranch = async () => {
+    try {
+      if (!await writeWorkspace(toggleBranchStage(readWorkspace(), id, viewedIndex))) throw new Error('本地保存失败');
+    } catch (error) { msg.error(error instanceof Error ? error.message : '工作流操作失败'); }
+  };
   const settings = executorSettings(executor.settings);
   const currentRate = current ? batchSuccessRate(current, settings.filterRule) : null;
   const executeAction = async (action: ExecutorAction) => {
@@ -104,6 +149,15 @@ export function ExecutorWorkbench() {
     } catch (error) { msg.error(error instanceof Error ? error.message : '本地状态保存失败，当前进度已保留'); }
   };
   const runAction = (action: ExecutorAction) => {
+    if (branchMode && action === 'resume') {
+      if (branchLimitBlocks(executor).length) { setLimitNoticeOpen(true); return; }
+      modal.confirm({ title: '继续运行全部可运行分支？', content: '会恢复此前手动暂停的工作流。已达到分支目标的工作流继续停跑。', okText: '继续运行', cancelText: '取消', onOk: () => executeAction(action) });
+      return;
+    }
+    if (branchMode && action === 'end') {
+      modal.confirm({ title: '结束执行器？', content: '结束后保留已确认成品并按原批次配置交付。', okText: '确认结束', cancelText: '取消', onOk: () => executeAction(action) });
+      return;
+    }
     if (action === 'end' && executor.runMode === 'stream') {
       modal.confirm({ title: '结束执行器？', content: '结束后永久停止源头取数及所有批次处理，不能恢复。未完成数据不再收尾；已有结果保留，并按各批次现有配置生成交付文件。', okText: '确认结束', cancelText: '取消', onOk: () => executeAction('end') }); return;
     }
@@ -123,10 +177,16 @@ export function ExecutorWorkbench() {
     const streaming = executor.runMode === 'stream';
     const knownInputCount = /^cid:\/\//i.test(executor.input ?? '') && executor.inputCount !== undefined && executor.inputCount > 0 && executor.stream?.source?.totalKnown !== false ? executor.inputCount : undefined;
     const p = streaming ? executor.streamPolicy : undefined;
+    const costLimit = branchMode && !streaming ? executor.batchCostLimit : p?.costLimitCents;
     const limits = [
-      p?.costLimitCents ? { label: '成本上限', value: `¥${(p.costLimitCents / 100).toFixed(2)}` } : undefined,
+      costLimit !== undefined ? { label: '成本上限', value: `¥${(costLimit / 100).toFixed(2)}` } : undefined,
       p?.inputLimit ? { label: '最多取入', value: `${p.inputLimit.toLocaleString()} 条` } : undefined,
-      p?.targetOutputPercent !== undefined ? { label: '目标成品', value: `${p.targetOutputPercent.toFixed(1)}% 输入量` } : p?.targetOutputCount ? { label: '目标成品', value: `${p.targetOutputCount.toLocaleString()} 份` } : undefined,
+      branchMode ? executor.totalTarget ? { label: '总成品目标', value: `${executor.totalTarget.toLocaleString()} 份` } : undefined : p?.targetOutputPercent !== undefined ? { label: '目标成品', value: `${p.targetOutputPercent.toFixed(1)}% 输入量` } : p?.targetOutputCount ? { label: '目标成品', value: `${p.targetOutputCount.toLocaleString()} 份` } : undefined,
+      ...(branchMode ? topology.terminals.flatMap(index => {
+        const flow = executor.flows[index], goal = executor.branchTargets?.[flow.id], unitLimit = executor.branchUnitLimits?.[flow.id];
+        return [goal ? { label: `${flow.name}成品目标`, value: `${goal.toLocaleString()} 份` } : undefined,
+          unitLimit !== undefined ? { label: `${flow.name}成功单条成本上限`, value: `¥${(unitLimit / 100).toFixed(2)}` } : undefined];
+      }) : []),
     ].filter(item => item !== undefined);
     const missing = [['成本上限', p?.costLimitCents], ['取数条数上限', p?.inputLimit]].filter(([, value]) => value === undefined).map(([label]) => label);
     modal.confirm({ title: '确认本轮输入与运行范围', okText: '确认一键运行', cancelText: '检查配置', width: 560,
@@ -136,7 +196,7 @@ export function ExecutorWorkbench() {
         {knownInputCount !== undefined ? <p>当前可用输入 <strong>{knownInputCount.toLocaleString()} 条</strong></p> : <p>输入总量尚未核实，暂不展示输入条数和完成百分比。</p>}
         {limits.length > 0 && <dl className="hawk-executor-start-limits">{limits.map(limit => <div key={limit.label}><dt>{limit.label}</dt><dd>{limit.value}</dd></div>)}</dl>}
         {streaming && missing.length > 0 && <ul className="hawk-executor-unset-limits">{missing.map(label => <li key={label}>{label}未设置</li>)}</ul>}
-        <p>{streaming ? '未设置的项目不限制运行；暂时无数据时等待，达到限制后全部批次暂停，不再自动收尾。' : '确认后按当前输入及执行配置开始整批处理；取消不会启动运行。'}</p>
+        <p>{branchMode ? streaming ? '确认后按工作流准入关系逐条处理，停跑时取消未完成任务。' : '确认后整批运行，停跑时允许已派发任务收尾。' : streaming ? '未设置的项目不限制运行；暂时无数据时等待，达到限制后全部批次暂停，不再自动收尾。' : '确认后按当前输入及执行配置开始整批处理；取消不会启动运行。'}</p>
       </div>,
       onOk: () => executeAction(action),
     });
@@ -155,32 +215,40 @@ export function ExecutorWorkbench() {
     modal.confirm({ title: `重试「${executor.flows[stage]?.name}」的 ${failures} 条失败数据？`, content: '仅重试失败环节，成功后继续下游；原有正常队列和成功结果保留，重试结束后保持暂停。费用继续累计。', okText: '确认重试', cancelText: '取消', onOk: () => { try { writeWorkspace(retryStreamStage(readWorkspace(), id, stage)); } catch (error) { msg.error(error instanceof Error ? error.message : '重试失败'); } } });
   };
   const primaryAction: ExecutorAction = runtime?.state === 'running' ? 'pause' : runtime?.state === 'paused' ? 'resume' : runtime?.state === 'waiting' ? executor.runMode === 'stream' ? 'resume' : 'confirm' : 'start';
-  const draining = executor.stream?.phase === 'draining';
-  const reachedLimits = streamLimitBlocks(executor);
-  const canExplainReachedLimits = executor.runMode === 'stream' && ['paused', 'waiting'].includes(runtime?.state ?? '') && !draining && executor.stream?.phase !== 'completed' && !executor.stream?.endedIntake && reachedLimits.length > 0;
-  const inFlight = new Set(executor.stream?.queues.flat().map(token => token.root) ?? []).size;
-  const displayState = runtime?.state === 'ended' ? '已结束' : awaitingDemo ? '待开始演示' : runtime?.state === 'paused' ? '已暂停' : draining ? '收尾中' : executor.stream?.phase === 'review' ? '等待人工决定' : executor.stream?.source?.waiting && runtime?.state === 'running' ? '运行中 · 等待新数据' : STATES[runtime?.state ?? 'ready'];
-  const primaryLabel = runtime?.state === 'ended' ? '执行已结束' : awaitingDemo ? '开始演示' : draining ? '收尾中' : executor.runMode === 'stream' && runtime?.state === 'waiting' ? '继续运行' : runtime?.state === 'running' ? '暂停运行' : runtime?.state === 'paused' ? '继续运行' : runtime?.state === 'waiting' ? '确认结束并继续' : runtime?.state === 'completed' ? '运行完成' : '一键运行';
+  const draining = executor.stream?.phase === 'draining' || branchRun?.stopping;
+  const reachedLimits = branchMode ? branchLimitBlocks(executor) : streamLimitBlocks(executor);
+  const canExplainReachedLimits = (branchMode || executor.runMode === 'stream') && ['paused', 'waiting'].includes(runtime?.state ?? '') && !draining && executor.stream?.phase !== 'completed' && !executor.stream?.endedIntake && reachedLimits.length > 0;
+  const inFlight = branchRun ? branchRun.stages.reduce((sum, stage) => sum + stage.dispatched.length, 0) : new Set(executor.stream?.queues.flat().map(token => token.root) ?? []).size;
+  const stoppingLabel = branchMode && executor.runMode === 'stream' ? '停止请求已发出' : '收尾中';
+  const displayState = runtime?.state === 'ended' ? '已结束' : awaitingDemo ? '待开始演示' : runtime?.state === 'paused' ? '已暂停' : draining ? stoppingLabel : executor.stream?.phase === 'review' ? '等待人工决定' : executor.stream?.source?.waiting && runtime?.state === 'running' ? '运行中 · 等待新数据' : STATES[runtime?.state ?? 'ready'];
+  const primaryLabel = runtime?.state === 'ended' ? '执行已结束' : awaitingDemo ? '开始演示' : draining ? stoppingLabel : executor.runMode === 'stream' && runtime?.state === 'waiting' ? '继续运行' : runtime?.state === 'running' ? '暂停运行' : runtime?.state === 'paused' ? '继续运行' : runtime?.state === 'waiting' ? '确认结束并继续' : runtime?.state === 'completed' ? '运行完成' : '一键运行';
   const batchAction = (action: string): ExecutorAction | undefined => BATCH_ACTIONS[action];
 
   return <div className="hawk-executor-workbench">
     {holder}{modalHolder}
-    <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap><ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
+    <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.phase3Demo && <Tag color="gold">模拟数据</Tag>}{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap>{branchMode && executor.projectId && <Button onClick={saveTemplate}>保存为项目模板</Button>}<ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
     {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态与末端产量，不会发起真实生产。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => { const terminal = batches.at(-1); window.location.assign(pmcReturnUrl(executor.pmcBridge!, { executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready', completed: terminal?.success ?? 0, failed: terminal?.failed ?? 0 })); }}>回传并返回项目中枢</Button>} />}
     {storageError && <Alert type="error" showIcon message={storageError} />}
     <div className="hawk-executor-layout">
-      <aside className="hawk-executor-sidebar" aria-label="执行器控制栏">
-        <section className="hawk-executor-information">
-          <div className="hawk-executor-section-heading"><strong>执行器信息</strong><Button type="text" size="small" icon={<SettingOutlined />} aria-label="输入及执行器配置" onClick={openInput}>输入及执行器配置</Button></div>
-          <div className="hawk-executor-summary"><Tag color="blue">{executor.runMode === 'stream' ? '流式运行' : { default: '默认模式', rigorous: '严谨模式', target: '目标模式' }[settings.mode]}</Tag></div>
+      <aside className={`hawk-executor-sidebar${branchMode ? ' has-branches' : ''}${informationOpen ? ' information-expanded' : ''}`} aria-label="执行器控制栏">
+        <section className={`hawk-executor-information ${informationOpen ? 'is-open' : 'is-collapsed'}`}>
+          <div className="hawk-executor-section-heading"><strong>执行器信息</strong><Space size={4}><Button type="text" size="small" onClick={() => setInformationOpen(value => !value)} aria-label={informationOpen ? '收起执行器信息' : '展开执行器信息'}>{informationOpen ? '收起' : '展开'}</Button><Button type="text" size="small" icon={<SettingOutlined />} aria-label="输入及执行器配置" onClick={openInput}>配置</Button></Space></div>
+          {branchMode && mappingError && <Button type="link" size="small" onClick={() => setSettingsSection('advanced')}>补齐必填映射</Button>}
+          <div className="hawk-executor-summary"><Tag color="blue">{executor.runMode === 'stream' ? '流式运行' : branchMode ? '整批运行' : { default: '默认模式', rigorous: '严谨模式', target: '目标模式' }[settings.mode]}</Tag></div>
           <div className="hawk-executor-resource"><span>输入资源</span>{executor.input ? <Typography.Link href="#executor-input" className="hawk-executor-input-link" title={executor.input} onClick={event => { event.preventDefault(); setInputPreviewOpen(true); }}>{executor.input}</Typography.Link> : <Button type="link" size="small" onClick={openInput}>添加本次输入资源</Button>}</div>
-          {executor.runMode === 'stream' && <ExecutorStreamPanel executor={executor} onConfigure={summary => { setTrialSummary(summary); setSettingsOpen(true); }} />}
+          {branchMode && <ExecutorBranchOverview executor={executor} onLimits={() => setBranchCostOpen(true)} />}
+          {!branchMode && executor.runMode === 'stream' && <ExecutorStreamPanel executor={executor} onConfigure={summary => { setTrialSummary(summary); setSettingsSection('execution'); }} />}
         </section>
-        <section className="hawk-executor-queue"><div className="hawk-executor-section-heading"><strong>运行关联</strong><span>{batches.filter(batch => executor.runMode === 'stream' ? batch.status === '已完成' : batch.status === '已导出' || batch.finish?.phase === 'done').length} / {batches.length} 已完成</span></div>
-          <ol>{batches.map((batch, index) => <li key={batch.id} className={(batch.id === viewed?.id ? 'is-selected ' : '') + (batch.id === current?.id ? 'is-current' : '')}><button aria-label={`查看第${index + 1}步 ${batch.name}`} aria-current={batch.id === viewed?.id ? 'step' : undefined} onClick={() => setViewedBatchId(batch.id)}><span className="hawk-executor-step-number">{batch.status === '已导出' || batch.finish?.phase === 'done' ? <CheckCircleOutlined /> : index + 1}</span><span className="hawk-executor-step-content"><strong>{batch.name}</strong><small>批次 {batch.id}{batch.id === current?.id && !['completed', 'ended'].includes(runtime?.state ?? '') ? ' · 当前执行项' : ''}</small><code>{batch.workflow}</code></span><span className="hawk-executor-step-status" style={{ color: STATUS_PILL[batch.status].color, background: STATUS_PILL[batch.status].bg }}>{batch.status}</span></button></li>)}</ol>
+        <section className="hawk-executor-queue"><div className="hawk-executor-section-heading"><strong>运行关联</strong><span>{batches.filter(batch => batch.status === '已完成' || batch.status === '已导出' || batch.finish?.phase === 'done').length} / {batches.length} 已完成</span></div>
+          <div className="hawk-executor-queue-body">{branchMode && batches.length > 0 && <ExecutorBranchMap flows={executor.flows} links={workflowLinks(executor)} rowStep={78} active={executor.flows[viewedIndex]?.id} onSelect={flowId => {
+            const batch = batches[executor.flows.findIndex(flow => flow.id === flowId)];
+            if (!batch) return;
+            setViewedBatchId(batch.id);
+            requestAnimationFrame(() => document.getElementById(`executor-batch-choice-${batch.id}`)?.focus());
+          }} />}<ol>{batches.map((batch, index) => <li key={batch.id} className={(batch.id === viewed?.id ? 'is-selected ' : '') + ((branchMode ? batch.status === '运行中' : batch.id === current?.id) ? 'is-current' : '')}><button id={`executor-batch-choice-${batch.id}`} aria-label={`查看第${index + 1}步 ${batch.name}`} aria-current={batch.id === viewed?.id ? 'step' : undefined} onClick={() => setViewedBatchId(batch.id)}><span className="hawk-executor-step-number">{batch.status === '已导出' || batch.finish?.phase === 'done' ? <CheckCircleOutlined /> : index + 1}</span><span className="hawk-executor-step-content"><strong>{batch.name}</strong><small>批次 {batch.id}{!branchMode && batch.id === current?.id && !['completed', 'ended'].includes(runtime?.state ?? '') ? ' · 当前执行项' : ''}</small><code>{batch.workflow}</code></span><span className="hawk-executor-step-status" style={{ color: STATUS_PILL[batch.status].color, background: STATUS_PILL[batch.status].bg }}>{branchRun?.stages[index].targetReached && batch.status === '已暂停' ? '分支达标' : batch.status}</span></button></li>)}</ol></div>
           {!batches.length && <Typography.Text type="secondary">正在准备关联批次…</Typography.Text>}
         </section>
-        <footer className="hawk-executor-sidebar-footer">{executor.runMode !== 'stream' && runtime?.state === 'waiting' && current?.failed > 0 && <Button block onClick={() => runAction('retry')}>重试失败数据（{current.failed} 条）</Button>}<Button aria-label={primaryLabel} block type="primary" size="large" icon={runtime?.state === 'running' ? <PauseOutlined /> : <PlayCircleOutlined />} disabled={Boolean(storageError) || Boolean(runtime?.state === 'waiting' && current?.finish) || !awaitingDemo && !canExplainReachedLimits && !canExecutorAction(workspace, executor, primaryAction)} onClick={() => runAction(primaryAction)}>{primaryLabel}</Button>{executor.runMode === 'stream' && canExecutorAction(workspace, executor, 'end') && <Button block onClick={() => runAction('end')}>结束执行器</Button>}<p>{awaitingDemo ? '演示数据已准备，点击“开始演示”后才会推进。' : draining ? `已停止新增取入；已取入 ${executor.stream!.admitted} 条，在途剩余 ${inFlight} 条。收尾期间费用可能增加，完成后停止。` : executor.runMode === 'stream' && executor.stream?.reason ? executor.stream.reason : executor.runMode === 'stream' ? (runtime?.started ? '达到任一运行上限后全部暂停，未完成队列保留；是否继续由你决定。' : '启动时确认本轮输入，成本、取入上限与成品目标均可选。') : runtime?.state === 'waiting' ? '核对当前结果后，确认结束并接续下一步。' : runtime?.state === 'paused' ? '当前进度已保留，继续后接着处理。' : runtime?.state === 'completed' ? '全部批次已完成本地模拟，结果可按批次查看。' : runtime?.started ? '按本次执行模式判断是否自动接续。' : '先配置本次输入，再按既定顺序一键运行。'}</p></footer>
+        <footer className="hawk-executor-sidebar-footer">{executor.runMode !== 'stream' && runtime?.state === 'waiting' && current?.failed > 0 && <Button block onClick={() => runAction('retry')}>重试失败数据（{current.failed} 条）</Button>}<Button aria-label={primaryLabel} block type="primary" size="large" icon={runtime?.state === 'running' ? <PauseOutlined /> : <PlayCircleOutlined />} disabled={Boolean(storageError) || Boolean(runtime?.state === 'waiting' && current?.finish) || !awaitingDemo && !canExplainReachedLimits && !canExecutorAction(workspace, executor, primaryAction)} onClick={() => runAction(primaryAction)}>{primaryLabel}</Button>{(branchMode || executor.runMode === 'stream') && canExecutorAction(workspace, executor, 'end') && <Button block onClick={() => runAction('end')}>结束执行器</Button>}<p>{branchMode ? draining ? `${executor.runMode === 'stream' ? '停止请求已发出' : '已停止派发，正在收尾'}，已派发任务剩余 ${inFlight} 条。` : runtime?.reason ?? (mappingError || '配置本次输入和映射后即可运行。') : awaitingDemo ? '演示数据已准备，点击“开始演示”后才会推进。' : draining ? `已停止新增取入；已取入 ${executor.stream?.admitted ?? 0} 条，在途剩余 ${inFlight} 条。收尾期间费用可能增加，完成后停止。` : executor.runMode === 'stream' && executor.stream?.reason ? executor.stream.reason : executor.runMode === 'stream' ? (runtime?.started ? '达到任一运行上限后全部暂停，未完成队列保留；是否继续由你决定。' : '启动时确认本轮输入，成本、取入上限与成品目标均可选。') : runtime?.state === 'waiting' ? '核对当前结果后，确认结束并接续下一步。' : runtime?.state === 'paused' ? '当前进度已保留，继续后接着处理。' : runtime?.state === 'completed' ? '全部批次已完成本地模拟，结果可按批次查看。' : runtime?.started ? '按本次执行模式判断是否自动接续。' : '先配置本次输入，再按既定顺序一键运行。'}</p></footer>
       </aside>
       <main className="hawk-executor-main" aria-label="执行器批次详情">
         {executor.runMode !== 'stream' && runtime?.state === 'waiting' && <Alert className="hawk-executor-waiting" type={runtime.urgent ? 'error' : 'warning'} showIcon message={runtime.urgent ? '加急 · 需要人工处理（本地提醒）' : '等待人工确认'} description={runtime.reason} />}
@@ -189,10 +257,14 @@ export function ExecutorWorkbench() {
         {viewed ? <><div className="hawk-executor-viewing"><span>查看批次 {viewedIndex + 1} / {batches.length}{runtime?.state === 'running' && runtime.phase === 'exporting' && viewed.id === current?.id ? ' · 本地模拟导出中' : ''}{settings.mode === 'target' && currentRate !== null ? ` · 当前批次成功率 ${currentRate.toFixed(1)}%` : ''}</span><div className="hawk-executor-batch-caption"><strong>{viewed.name}</strong><span>批次 ID {viewed.id} · {viewed.workflow}</span></div></div><BatchDetailPanel key={viewed.id} batch={viewed} projectName={workspace.projects.find(project => project.id === executor.projectId)?.name ?? '未关联项目'} onUpdate={updateBatch} execution={{
           runMode: executor.runMode,
           activeRunMs: executor.runMode === 'stream' ? (runtime?.started ? executor.stream?.stageActiveMs?.[viewedIndex] : 0) : undefined,
-          showRunClock: executor.runMode === 'stream',
+          showRunClock: executor.runMode === 'stream' && !branchMode,
           showBatchCaption: false,
-          waiting: viewedIndex > 0 && !viewed.inputResource,
-          inputEditable: viewedIndex === 0 && !runtime?.started,
+          waiting: Boolean(viewed.inputFromBatchId && !viewed.inputResource),
+          inputEditable: viewedIndex === topology.root && !runtime?.started,
+          runtimeDetails: branchMode ? <div className="hawk-branch-runtime">
+            <div><strong>{viewed.name}</strong><p>{branchStage?.speed ? `观测吞吐 ${branchStage.speed.rate} 条/分钟 · 统计截至 ${new Date(branchStage.speed.at).toLocaleTimeString('zh-CN')}` : '暂无本工作流吞吐观测'}</p></div>
+            {branchStage && <Button disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>{branchStage.paused ? '恢复此工作流' : '暂停此工作流'}</Button>}
+          </div> : undefined,
           onEditInput: openInput,
           canAction: action => executor.runMode === 'stream' ? action === '重试' || !executor.stream?.stageRecovery && (runtime?.state === 'running' || Boolean(executor.stream?.endedIntake && draining)) && (action === '暂停' && !executor.stream?.pausedStages?.includes(viewedIndex) || action === '启动' && Boolean(executor.stream?.pausedStages?.includes(viewedIndex))) : Boolean(batchAction(action) && viewed.id === current?.id && canExecutorAction(workspace, executor, batchAction(action)!)),
           onAction: action => { if (executor.runMode === 'stream' && action === '重试') { confirmRetry(viewedIndex); return; } if (executor.runMode === 'stream' && ['暂停', '启动'].includes(action)) { writeWorkspace(toggleStreamStage(readWorkspace(), id, viewedIndex)); return; } const resolved = batchAction(action); if (resolved) runAction(resolved); },
@@ -202,21 +274,60 @@ export function ExecutorWorkbench() {
     </div>
     <Modal title="已达到运行上限" className="hawk-executor-limit-notice" open={limitNoticeOpen} centered width={560} onCancel={() => setLimitNoticeOpen(false)} footer={<Space wrap>
       <Button onClick={() => setLimitNoticeOpen(false)}>关闭</Button>
-      <Button onClick={() => { setLimitNoticeOpen(false); setLimitCalculatorOpen(true); }}>去估算</Button>
-      <Button type="primary" onClick={() => { setLimitNoticeOpen(false); setSettingsOpen(true); }}>去配置</Button>
+      {!branchMode && <Button onClick={() => { setLimitNoticeOpen(false); setLimitCalculatorOpen(true); }}>去估算</Button>}
+      <Button type="primary" onClick={() => { setLimitNoticeOpen(false); setSettingsSection('execution'); }}>去配置</Button>
     </Space>}>
-      <p>执行器已因达到设定的上限而暂停取数。如需继续，请先前往配置提高或取消已达到的上限。</p>
+      <p>执行器已暂停。继续前请到配置提高或取消已触及的上限。</p>
       <ul>{reachedLimits.map(limit => <li key={limit}>{limit}已达到</li>)}</ul>
       <p>多项上限同时达到时，需要全部调整。保存配置后仍保持暂停，请再次点击“继续运行”。</p>
     </Modal>
-    {limitCalculatorOpen && <ExecutorProductionCalculator executor={executor} onClose={() => setLimitCalculatorOpen(false)} onConfigure={summary => { setLimitCalculatorOpen(false); setTrialSummary(summary); setSettingsOpen(true); }} />}
-    {settingsOpen && <ExecutorConfiguration executor={executor} summary={trialSummary} onCancel={() => { setSettingsOpen(false); setTrialSummary(undefined); }} onSave={async values => {
-      const current = readWorkspace(), latest = current.executors.find(item => item.id === id)!;
-      const configured = configureExecutor(current, id, { ...values, count: latest.runtime?.started ? latest.inputCount! : values.count });
-      const next = runtime?.started ? configured : setExecutorDelivery(configured, id, values.deliveryMode);
-      if (!await writeWorkspace(next)) throw new Error('配置保存失败，原配置已保留，请重试');
-      setSettingsOpen(false); setTrialSummary(undefined); setStorageError(''); msg.success('输入及执行器配置已应用于本次演示');
-    }} />}
+    {limitCalculatorOpen && <ExecutorProductionCalculator executor={executor} onClose={() => setLimitCalculatorOpen(false)} onConfigure={summary => { setLimitCalculatorOpen(false); setTrialSummary(summary); setSettingsSection('execution'); }} />}
+    {branchCostOpen && <Modal title="执行器成本详情" open width={680} onCancel={() => setBranchCostOpen(false)} footer={<Button onClick={() => setBranchCostOpen(false)}>关闭</Button>}>
+      <div className="hawk-branch-settings">
+        <dl className="hawk-branch-cost-metrics"><div><dt>实际累计成本</dt><dd>{money(branchRun?.cost ?? 0)}</dd>{branchCostLimit(executor) !== undefined && <Typography.Text type="secondary">累计成本上限 {money(branchCostLimit(executor))}</Typography.Text>}</div><div><dt>每条已处理成本</dt><dd>{money(branchRun?.admitted && branchRun.stages[topology.root].processed ? branchRun.cost / branchRun.stages[topology.root].processed : undefined)}</dd></div></dl>
+        {topology.terminals.map(i => {
+          const stage = branchRun?.stages[i];
+          return <div className="hawk-branch-product" key={i}><span>{executor.flows[i].name} · 每份成功成品成本</span><strong>{money(stage?.products ? stage.cost / stage.products : undefined)}</strong></div>;
+        })}
+        {branchRun && terminalTotalIsComparable(executor) && <div className="hawk-branch-product"><span>整条链路 · 每份成功成品成本</span><strong>{money(costPerProduct(executor))}</strong></div>}
+        {executor.referenceUnitCost !== undefined && <Typography.Text type="secondary">Delivery MCP 单条参考 {money(executor.referenceUnitCost)} · 单一样本，区间待形成</Typography.Text>}
+        <Typography.Text type="secondary">失败和实际重试花费计入成本。</Typography.Text>
+        {Boolean(executor.limitChanges?.length) && <details><summary>控制线修改记录</summary>
+          {(executor.limitChanges ?? []).slice().reverse().map((change, index) => <div key={index}>
+            <Typography.Text>{new Date(change.at).toLocaleString('zh-CN')} · {change.actor}</Typography.Text>
+            <p>修改前 {formatLimits(change.previous, executor)}</p><p>修改后 {formatLimits(change.next, executor)}</p>
+          </div>)}
+        </details>}
+      </div>
+    </Modal>}
+    {settingsSection && <ExecutorConfiguration executor={executor} initialSection={settingsSection} summary={trialSummary}
+      onCancel={() => { setSettingsSection(null); setTrialSummary(undefined); }} onSave={async (values, branch) => {
+        const current = readWorkspace();
+        const original = current.executors.find(item => item.id === id)!;
+        if (!original.runtime?.started && !values) throw new Error('请重新打开配置后保存');
+        const configured = values ? configureExecutor(current, id, {
+          ...values, count: original.runtime?.started ? original.inputCount! : values.count,
+        }) : current;
+        const next = values && !original.runtime?.started ? setExecutorDelivery(configured, id, values.deliveryMode) : { ...configured };
+        const latest = next.executors.find(item => item.id === id)!;
+        if (branch) {
+          const { costLimit, inputLimit, ...config } = branch;
+          const before = { totalCost: branchCostLimit(original), branchUnitLimits: original.branchUnitLimits };
+          const after = { totalCost: costLimit, branchUnitLimits: config.branchUnitLimits };
+          const updated = { ...latest, ...config, fieldMappings: original.runtime?.started ? original.fieldMappings : config.fieldMappings };
+          if (latest.runMode === 'stream') {
+            updated.streamPolicy = { maxRetries: 0, ...latest.streamPolicy, costLimitCents: costLimit, inputLimit, targetOutputCount: undefined, targetOutputPercent: undefined };
+          } else updated.batchCostLimit = costLimit;
+          if (JSON.stringify(before) !== JSON.stringify(after)) {
+            updated.limitChanges = [...(latest.limitChanges ?? []), {
+              at: Date.now(), actor: account, previous: JSON.stringify(before), next: JSON.stringify(after),
+            }];
+          }
+          next.executors = next.executors.map(item => item.id === id ? updated : item);
+        }
+        if (!await writeWorkspace(next)) throw new Error('配置保存失败，原配置已保留，请重试');
+        setSettingsSection(null); setTrialSummary(undefined); setStorageError(''); msg.success('执行器配置已保存到本机');
+      }} />}
     <Modal title="执行器输入资源" open={inputPreviewOpen} onCancel={() => setInputPreviewOpen(false)} footer={<Button onClick={() => setInputPreviewOpen(false)}>关闭</Button>}><Typography.Paragraph copyable style={{ overflowWrap: 'anywhere' }}>{executor.input}</Typography.Paragraph><Typography.Text type="secondary">本次执行器的初始输入；后续批次使用前一步成功产出。</Typography.Text></Modal>
   </div>;
 }

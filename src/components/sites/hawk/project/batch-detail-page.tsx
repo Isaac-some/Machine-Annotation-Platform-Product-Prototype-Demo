@@ -98,6 +98,7 @@ export interface BatchExecutionContext {
   onAction: (action: string) => void;
   onEditInput: () => void;
   inputEditable: boolean;
+  runtimeDetails?: ReactNode;
 }
 
 /** Shared by the project batch route and the executor workbench. */
@@ -264,7 +265,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   ] as const;
   const costNode = typeof costTarget === "number" ? batch.nodes.find(node => node.seq === costTarget) : undefined;
   const costRows = typeof costTarget === "number" ? batch.nodeCostResources?.[costTarget] ?? [] : batch.costResources ?? [];
-  const costAmount = costRows.length ? costNode?.cost ?? batch.cost : "¥ 0.00";
+  const costAmount = costRows.length || execution?.runtimeDetails ? costNode ? costNode.cost : batch.cost : "¥ 0.00";
   const info = [["批次 ID", String(batch.id)], ["工作流名称", batch.workflow], ["批次名称", batch.name], ["交付数据量", n(batch.total)], ["成功数量", n(batch.success)], ["失败数量", n(batch.failed)], ["已过滤数量", n(batch.filtered)], ["交付素材", batch.material], ["创建时间", batch.createdAt], ["更新时间", batch.updatedAt], ["项目名称", projectName], ["MasterIP", "-"]];
 
   return <div className={'hawk-batch-page' + (execution ? ' hawk-batch-embedded' : '')}>
@@ -281,10 +282,10 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       </div>
       {execution && execution.showBatchCaption !== false && <div className="hawk-batch-executor-caption"><strong>{batch.name}</strong><span>批次 ID {batch.id} · {batch.workflow}</span></div>}
       <div className="hawk-batch-metrics-cost">
-        <div className="hawk-batch-metrics">{[[n(batch.total), "总数", "#111827"], [n(batch.success), "成功", "#52c41a"], [n(batch.failed), "失败", "#ff4d4f"], [n(batch.filtered), "已过滤", "#faad14"]].map(([value, label, color]) => <div key={label}><strong style={{ color }}>{value}</strong><span>{label}</span></div>)}</div>
+        <div className="hawk-batch-metrics">{[[n(batch.total), "总数", "#111827"], [n(batch.success), "成功", "#52c41a"], [n(batch.failed), "失败", "#ff4d4f"], [n(batch.filtered), "已过滤", "#faad14"], ...(execution?.runtimeDetails && batch.total >= 0 ? [[n(Math.max(0,batch.total - batch.success - batch.failed - batch.filtered)), "未处理", "#68717b"]] : [])].map(([value, label, color]) => <div key={label}><strong style={{ color }}>{value}</strong><span>{label}</span></div>)}</div>
         <div className="hawk-batch-runtime-cost">
         {execution?.showRunClock && <div className="hawk-batch-runtime"><span title="只累计实际处理数据的时间；成功＋失败＋过滤等于已知输入总数时停表。等待新数据仍可保持运行中，时长不增长。">实际运行时长 ⓘ</span><strong aria-label="批次实际运行时长">{execution.activeRunMs === undefined ? '—' : [Math.floor(execution.activeRunMs / 3600000), Math.floor(execution.activeRunMs / 60000) % 60, Math.floor(execution.activeRunMs / 1000) % 60].map(value => String(value).padStart(2, '0')).join(':')}</strong></div>}
-        <div className="hawk-batch-estimate"><span>批次预估成本</span><div><strong>{batch.cost === "-" ? "¥ 0.00" : batch.cost}</strong><Button type="link" onClick={() => setCostTarget("batch")}>查看成本详情 <RightOutlined /></Button></div></div>
+        <div className="hawk-batch-estimate"><span>{execution?.runtimeDetails ? '批次实际成本' : '批次预估成本'}</span><div><strong>{batch.cost === "-" ? "¥ 0.00" : batch.cost}</strong><Button type="link" onClick={() => setCostTarget("batch")}>查看成本详情 <RightOutlined /></Button></div></div>
         </div>
       </div>
       <div className="hawk-batch-header-bottom">
@@ -295,7 +296,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
           </Space>
         </div>
-        <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title)).map(action => action.title === "结束" ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
+        <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => !execution?.runtimeDetails && (execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title))).map(action => action.title === "结束" ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
       </div>
     </div>
     <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen} detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen} onLocateNode={seq=>{setThroughputOpen(false);setConfigNodeSeq(seq);}} />
@@ -304,7 +305,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: offset.x, offsetY: offset.y }; event.currentTarget.setPointerCapture(event.pointerId);
     }} onPointerMove={event => { const current = drag.current; if (current?.pointerId === event.pointerId) setOffset({ x: current.offsetX + event.clientX - current.x, y: current.offsetY + event.clientY - current.y }); }} onPointerUp={event => { drag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { drag.current = null; }}>
       <Popover title={null} trigger="click" placement="bottomLeft" content={<div className="hawk-batch-info">{info.map(([label, value]) => <div key={label}><span>{label}</span><span>{value}</span></div>)}</div>}><Button className="hawk-batch-info-button">批次信息 <CaretRightOutlined /></Button></Popover>
-      {!execution && <Button className="hawk-batch-throughput-button" disabled={!batch.nodes.length}
+      {(!execution || execution.runtimeDetails) && <Button className="hawk-batch-throughput-button" disabled={!execution?.runtimeDetails && !batch.nodes.length}
         onClick={() => { setConfigNodeSeq(undefined); setThroughputOpen(true); }}>节点运行详情</Button>}
       {!batch.nodes.length && <div className="hawk-batch-graph-empty">此发布版本仅保留摘要，暂无节点快照</div>}
       <div className="hawk-batch-scene" style={{ width: graphWidth, height: graphHeight, transform: "translate(" + offset.x + "px," + offset.y + "px) scale(" + scale + ")" }}>
@@ -332,7 +333,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     <BatchDeliveryStatus batchId={batch.id} />
     {throughputOpen && <NodeThroughputDrawer
       batch={longThroughputDemo ? { ...batch, nodeSpeedSettings } : batch}
-      demo={throughputDemo} longDemo={longThroughputDemo}
+      demo={throughputDemo} longDemo={longThroughputDemo} overview={execution?.runtimeDetails}
       onSave={saveNodeSpeedSettings} onClose={() => setThroughputOpen(false)} />}
     {configNode && <BatchNodeConfigDrawer key={configNode.seq} node={configNode}
       settings={nodeSpeedSettings?.[configNode.seq]} demo={throughputDemo}
@@ -364,12 +365,12 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     </Modal>
     <Modal className="hawk-batch-cost-modal" title={<div>{costTarget === "batch" ? "批次成本详情" : "工作流节点成本详情"}<div className="hawk-batch-cost-title-detail">{costNode?.name ?? batch.name}</div></div>} open={costTarget !== null} width={1100} onCancel={() => setCostTarget(null)} footer={<Button type="primary" onClick={() => setCostTarget(null)}>知道了</Button>}>
       <div className="hawk-batch-cost-layout">
-        <aside className="hawk-batch-cost-summary"><span>预估成本</span><strong>{costAmount}</strong><b>按供应商参考价估算</b><p>金额随已记录用量动态更新，仅用于辅助了解当前项目成本。</p></aside>
+        <aside className="hawk-batch-cost-summary"><span>{execution?.runtimeDetails ? '模拟实际成本' : '预估成本'}</span><strong>{costAmount}</strong><p>{execution?.runtimeDetails ? costNode ? '该节点暂无独立成本明细。' : '当前批次在本地模拟中已发生的费用。' : '按供应商参考价和已记录用量动态更新。'}</p></aside>
         <div className="hawk-batch-cost-details"><div className="hawk-batch-cost-caption"><strong>资源明细</strong><span>{costRows.length} 项资源</span></div>
           <Table size="middle" pagination={false} rowKey="name" dataSource={costRows} columns={[{ title: "资源", dataIndex: "name" }, { title: "用量", dataIndex: "usage" }, { title: "单价 (micro_yuan)", dataIndex: "price" }, { title: "预估成本", dataIndex: "cost" }]} />
         </div>
       </div>
-      <div className="hawk-batch-cost-note">ⓘ　以上金额根据供应商参考价格及当前用量估算，仅供成本参考，最终金额以实际结算结果为准。</div>
+      <div className="hawk-batch-cost-note">{execution?.runtimeDetails ? '资源级真实结算数据待接入。' : 'ⓘ　以上金额根据供应商参考价格及当前用量估算，仅供成本参考，最终金额以实际结算结果为准。'}</div>
     </Modal>
     <Modal title="编辑输入资源" open={inputOpen} okText="保 存" cancelText="取 消" onCancel={() => setInputOpen(false)} onOk={() => { if (configurationReadOnly) return; if (!updateBatch({ inputResource: inputValue.trim() })) return; setInputOpen(false); msg.success("输入资源已应用于本次演示"); }}><Input value={inputValue} onChange={event => setInputValue(event.target.value)} placeholder="请输入 CID 或资源地址" /><Typography.Text type="secondary">仅更新本地原型中的资源引用。</Typography.Text></Modal>
   </div>;
