@@ -61,7 +61,9 @@ import { candidates, flowSource, understandingIds } from "./capability-catalog";
 import { canUseCapability, selectCapabilityVersion, type Capability as Candidate, type SearchMode } from "./capability-search";
 import { buildFlowDraft, type DraftOrigin } from "./flow-draft";
 import { CAPABILITY_DRAG_MIME, resolveCapabilityDrop } from "./capability-drag";
-import { RouteRelayInspector, relaySupportsField } from "./route-relay-inspector";
+import { newRelayPorts, portLabel, portLimit, relayPorts, relaySupportsField, ruleIssue } from "@/app/lib/relay-ports";
+import { relayPublication, type RelayPublication } from "./relay-publication";
+import { RouteRelayInspector } from "./route-relay-inspector";
 import "./phase2-prototype.css";
 
 type PhaseData = WorkflowNodeData & {
@@ -71,6 +73,8 @@ type PhaseData = WorkflowNodeData & {
   readOnly?: boolean;
   issue?: string;
   sourcePreview?: boolean; ignored?: boolean; handoffNeighbor?: boolean;
+  addHint?: string;
+  addLabel?: string;
   relayTargets?: Record<string, string>;
   handoffInputs?: { edgeId: string; sourceLabel: string; status: string; open: () => void }[];
   onAdd?: (id: string) => void;
@@ -87,6 +91,7 @@ type Run = TrialRetention & {
   canvasSnapshot?: Snapshot; handoff?: FrozenTrialHandoff; groupNodeIds?: string[];
 };
 type Dock = "none" | "validation" | "setup" | "run" | "history";
+type AddContext = { source?: string; edge?: string; branch?: boolean };
 type Snapshot = { nodes: PhaseNode[]; edges: PhaseEdge[] };
 let prototypeNodeSequence = 10;
 function allocateNodeId() { return `p2-${++prototypeNodeSequence}`; }
@@ -135,8 +140,30 @@ function outputShape(data: PhaseData): OutputShapeField[] {
   } catch { /* Keep the sample structure visible if an old draft has no structure yet. */ }
   return clone(defaultOutputShape);
 }
-function relayExample(): Snapshot {
+function relayExample(files = false): Snapshot {
   const start = makeNode("control.start", "start", 40, 220, { label: "开始" });
+  if (files) {
+    const list = makeNode("demo.tos.list", "list", 224, 220, { label: "遍历文件" });
+    const fileName = { key: "file_name", type: "String", semanticType: "file.name", cardinality: "one" };
+    start.data.config["工作流输入字段"] = JSON.stringify(inputFields(list.data));
+    list.data.fieldRows = { outputs: declaredFieldRows([...declaredOutputs(list.data), fileName]) };
+    list.data.mappings.dir = { sourceType: "upstream", sourceNodeId: start.id, sourceField: "dir" };
+    const ports = ["csv", "pdf", "txt"].map((value, index) => ({ id: String(index), value, mode: "suffix" as const }));
+    const relay = makeNode(routeRelayId, "relay", 415, 200, {
+      mappings: { [routeRelayInput]: { sourceType: "upstream", sourceNodeId: list.id, sourceField: fileName.key } },
+      relayPorts: ports,
+    });
+    const steps = ["CSV 表格去重", "PDF 文档解析", "TXT 文本提取"].map((label, index) => {
+      const node = makeNode(index ? "demo.ai-platform.gemini" : "demo.csv.unique", "step-" + index, 645, 52 + 166 * index, {
+        label, mappings: { tos_path: { sourceType: "upstream", sourceNodeId: list.id, sourceField: "tos_path" } },
+      });
+      if (index) node.data.config["提示词"] = index === 1 ? "按页提取 PDF 的正文。" : "按段落提取 TXT 的正文。";
+      return node;
+    });
+    const ends = steps.map((node, index) => makeNode("control.result", "result-" + index, 845, node.position.y, { label: "结束" }));
+    return { nodes: [start, list, relay, ...steps, ...ends], edges: [makeEdge(start.id, list.id), makeEdge(list.id, relay.id),
+      ...steps.flatMap((node, index) => [makeEdge(relay.id, node.id, { sourceHandle: ports[index].id }), makeEdge(node.id, ends[index].id)])] };
+  }
   start.data.config["工作流输入字段"] = JSON.stringify([
     { key: "route_code", type: "Int", cardinality: "one", semanticType: "route.value" },
     { key: "review_flag", type: "String", cardinality: "one", semanticType: "route.value" },
@@ -183,6 +210,18 @@ function upstreamOf(id: string, nodes: PhaseNode[], edges: PhaseEdge[]) {
   const seen = new Set<string>();
   const walk = (target: string) => edges.filter((e) => e.target === target).forEach((e) => { if (!seen.has(e.source)) { seen.add(e.source); walk(e.source); } });
   walk(id); return nodes.filter((n) => seen.has(n.id) && !n.data.readOnly);
+}
+function relaySources(id: string, nodes: PhaseNode[], edges: PhaseEdge[]) {
+  const connected = edges.find(edge => edge.target === id)?.source;
+  return upstreamOf(id, nodes, edges).sort((a, b) => Number(b.id === connected) - Number(a.id === connected)).flatMap(node =>
+    availableOutputFields(node.id, nodes, edges).filter(relaySupportsField).map(field => ({
+      nodeId: node.id, nodeName: node.data.label, field: field.key, type: field.type,
+    })),
+  );
+}
+function relayTargetsFor(id: string, nodes: PhaseNode[], edges: PhaseEdge[]) {
+  return Object.fromEntries(edges.filter(edge => edge.source === id && edge.sourceHandle)
+    .map(edge => [edge.sourceHandle!, nodes.find(node => node.id === edge.target)?.data.label ?? "待连接"]));
 }
 function basicOutputFields(nodes: PhaseNode[], edges: PhaseEdge[], endId?: string) {
   try { return workflowOutputFields(nodes.map(node => ({ id: node.id, ...node.data, outputs: declaredOutputs(node.data) })), edges, endId); }
@@ -289,13 +328,17 @@ function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[
         issues.push({ nodeId: n.id, field: routeRelayInput, message: "请选择有效的上游数字或文本字段" });
       }
       const outgoing = edges.filter(edge => edge.source === n.id);
-      for (const port of getOperatorRoutes(routeRelayId)) {
+      const ports = relayPorts(n.data);
+      const problem = ruleIssue(ports, source && availableOutputFields(source.id, nodes, edges).find(field => field.key === binding.sourceField)?.type);
+      if (problem) issues.push({ nodeId: n.id, message: problem });
+      if (edges.filter(edge => edge.target === n.id).length !== 1) issues.push({ nodeId: n.id, message: "分支中继需要连接一个直接上游" });
+      for (const port of ports) {
         if (outgoing.filter(edge => edge.sourceHandle === port.id).length !== 1) {
-          issues.push({ nodeId: n.id, message: `出口 ${port.label} 需要连接一个下游节点` });
+          issues.push({ nodeId: n.id, message: `出口 ${portLabel(port)} 需要连接一个下游节点` });
         }
       }
-      if (outgoing.some(edge => edge.sourceHandle !== "0" && edge.sourceHandle !== "1")) {
-        issues.push({ nodeId: n.id, message: "请从 0 或 1 出口重新接线" });
+      if (outgoing.some(edge => !ports.some(port => port.id === edge.sourceHandle))) {
+        issues.push({ nodeId: n.id, message: "请从有效的分支出口重新接线" });
       }
     }
     if (n.data.operatorId === "phase2.merge") {
@@ -348,7 +391,7 @@ function NodeGlyph({ data }: { data: PhaseData }) { return <NodeReferenceGlyph i
 function CompactNode({ id, data, selected }: NodeProps<PhaseNode>) {
   const relay = data.operatorId === routeRelayId;
   const terminal = data.operatorId === "control.start" || data.kind === "result";
-  const branches = data.operatorId === "phase2.ratio" ? Array.from({ length: Number(data.config["分支数"] ?? 2) }, (_, i) => ({ id: `branch-${i}`, label: `${data.config[`分支${i + 1}比例`] ?? 0}%` })) : getOperatorRoutes(data.operatorId, data.config);
+  const branches = relay ? relayPorts(data).map(port => ({ id: port.id, label: portLabel(port) })) : data.operatorId === "phase2.ratio" ? Array.from({ length: Number(data.config["分支数"] ?? 2) }, (_, i) => ({ id: `branch-${i}`, label: `${data.config[`分支${i + 1}比例`] ?? 0}%` })) : getOperatorRoutes(data.operatorId, data.config);
   return <div className={`p2-node ${selected ? "is-selected" : ""} ${terminal ? "is-terminal" : ""} ${relay ? "is-route-relay" : ""} ${data.flowId ? "is-flow" : ""} ${data.issue ? "is-error" : ""} ${data.sourcePreview ? "is-source-preview" : ""} ${data.handoffNeighbor ? "is-handoff-neighbor" : ""}`}>
     {!!data.handoffInputs?.length && <div className="p2-node-handoffs">{data.handoffInputs.map(({ edgeId, sourceLabel, status, open }) => {
       const description = `输入接续 · ${sourceLabel} → ${data.label} · ${status}`;
@@ -373,14 +416,17 @@ function CompactNode({ id, data, selected }: NodeProps<PhaseNode>) {
           aria-describedby={relay ? `${id}-route-${branch.id}` : undefined} style={{ top: "50%" }} />
         {relay && <small className="p2-relay-port-tooltip" id={`${id}-route-${branch.id}`}>
           <strong>{data.relayTargets?.[branch.id] ?? "待连接"}</strong>
-          {data.mappings[routeRelayInput]?.sourceField ?? "读取字段"} = {branch.label}
+          {data.mappings[routeRelayInput]?.sourceField ?? "读取字段"} {relayPorts(data)[index].mode === "suffix" ? "后缀为" : "等于"} {branch.label}
         </small>}
       </div>)}
     </div>
     {data.sourcePreview && <span className="p2-source-guide">正在选择此节点的输出</span>}
     <div className="p2-node-label">{data.label}{data.ignored && <span className="p2-ignored-badge">忽略</span>}</div>
     <div className="p2-node-sub">{data.flowId ? `Flow · ${getFlow(data)?.nodes.length} 步骤 · ${data.flowVersion}` : data.purpose ? modelNames[data.operatorId] : terminal ? data.operatorId === "control.start" ? "工作流输入" : "工作流输出" : relay ? data.mappings[routeRelayInput]?.sourceField || "待读取上游字段" : data.operatorId}</div>
-    {data.kind !== "result" && branches.length === 0 && !data.readOnly && <button className="p2-node-plus nodrag nopan" aria-label={`在${data.label}后添加节点`} onClick={(e) => { e.stopPropagation(); data.onAdd?.(id); }}><Plus size={14} /></button>}
+    {data.addHint && <span className="p2-add-preview"><GitBranch size={14} />{data.addHint}</span>}
+    {data.kind !== "result" && (branches.length === 0 || relay) && !data.readOnly && <button className={"p2-node-plus nodrag nopan" + (data.addLabel ? " p2-new-branch" : "")} title={data.addLabel ?? "添加后续节点"} aria-label={data.addLabel ?? `在${data.label}后添加节点`} onClick={(e) => { e.stopPropagation(); data.onAdd?.(id); }}>
+      {data.addLabel ? <><GitBranch size={14} /><Plus size={12} />分支</> : <Plus size={14} />}
+    </button>}
     {data.flowId && <button className="p2-flow-expand nodrag nopan" onClick={(e) => { e.stopPropagation(); data.onExpand?.(id); }}><ChevronDown size={12} />展开步骤</button>}
   </div>;
 }
@@ -393,7 +439,7 @@ function InsertEdge(props: EdgeProps<PhaseEdge>) {
   const route = props.data?.route;
   return <><BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={{ stroke: props.selected ? "#168bff" : route !== undefined ? "#7d89c9" : "#a5adb7", strokeWidth: props.selected ? 2 : 1.7 }} /><EdgeLabelRenderer>
     {mappingFields.length ? <button className="p2-edge-mapping nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${x}px,${y - 27}px)` }} title={mappingFields.map((field) => field.label).join("\n")} aria-label={`字段映射 · ${mappingFields.length} 项，点击查看第一项`} onClick={(event) => { event.stopPropagation(); props.data?.onMap?.(mappingFields[0].key); }}><GitBranch size={12} />字段映射 · {mappingFields.length}</button> : null}
-    {props.data?.onInsert && <button className={`p2-edge-plus nodrag nopan ${props.selected ? "selected" : ""}`} tabIndex={props.selected ? 0 : -1} aria-hidden={!props.selected} style={{ transform: `translate(-50%, -50%) translate(${x}px,${y}px)` }} aria-label="在线路中插入节点" onClick={(event) => { event.stopPropagation(); props.data?.onInsert?.(props.id); }}><Plus size={12} /></button>}
+    {props.data?.onInsert && <button className={`p2-edge-plus nodrag nopan ${props.selected ? "selected" : ""}`} tabIndex={props.selected ? 0 : -1} aria-hidden={!props.selected} style={{ transform: `translate(-50%, -50%) translate(${x}px,${y}px)` }} title="在线路中插入节点" aria-label="在线路中插入节点" onClick={(event) => { event.stopPropagation(); props.data?.onInsert?.(props.id); }}><Plus size={12} /></button>}
   </EdgeLabelRenderer></>;
 }
 const nodeTypes = { phase2: CompactNode, phase2group: GroupNode };
@@ -466,7 +512,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
         }
       } catch { /* Fresh local drafts use the reference graph. */ }
     }
-    if (lean && entry.id === "phase3-relay") return relayExample();
+    if (lean && ["phase3-relay", "phase3-files"].includes(entry.id)) return relayExample(entry.id === "phase3-files");
     if (lean && entry.id !== 'p-101') {
       const start = makeNode('control.start', 'start', 60, 180, { label: '开始' });
       start.data.config['工作流输入字段'] = '[]';
@@ -483,7 +529,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   });
   const [nodes, setNodes, onNodesChange] = useNodesState<PhaseNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<PhaseEdge>(initial.edges);
-  const initialSelection = initial.nodes.find(node => node.id === (entry.id === "phase3-relay" ? "relay" : "ai"));
+  const initialSelection = initial.nodes.find(node => node.id === (["phase3-relay", "phase3-files"].includes(entry.id) ? "relay" : "ai"));
   const [selectedId, setSelectedId] = useState<string | null>(initialSelection?.id ?? null);
   const [draft, setDraft] = useState<PhaseData | null>(() => initialSelection ? clone(initialSelection.data) : null);
   const [draftChanged, setDraftChanged] = useState(false);
@@ -504,7 +550,9 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const [workspace, setWorkspace] = useState<{ id: string; title: string; origin?: DraftOrigin; returnId?: string }>({ id: lean ? entry.id : 'original', title: lean ? entry.title : '视频内容标注' });
   const [recentDraftId, setRecentDraftId] = useState<string | null>(null);
   const forkSequence = useRef(0);
-  const [addContext, setAddContext] = useState<{ source?: string; edge?: string } | null>(null);
+  const [addContext, setAddContext] = useState<AddContext | null>(null);
+  const [pendingBranch, setPendingBranch] = useState<(Snapshot & { relay: PhaseNode }) | null>(null);
+  const [branchPlan, setBranchPlan] = useState<RelayPublication>();
   const [previewSource, setPreviewSource] = useState<string | null>(null);
   const [schemaImport, setSchemaImport] = useState(false);
   const [schemaText, setSchemaText] = useState("");
@@ -722,10 +770,19 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (!draft || !selectedId) return;
     if (draftFieldError) { setNotice(draftFieldError); return; }
     const data = assembledDraft()!;
+    let nextEdges = edges;
+    if (data.operatorId === routeRelayId) {
+      const ports = relayPorts(data);
+      const source = relaySources(selectedId, nodes, edges).find(item => item.nodeId === data.mappings[routeRelayInput]?.sourceNodeId && item.field === data.mappings[routeRelayInput]?.sourceField);
+      const problem = ruleIssue(ports, source?.type);
+      if (!source || problem) { setNotice(problem ?? "请选择有效的上游字段"); return; }
+      nextEdges = edges.filter(edge => edge.source !== selectedId || ports.some(port => port.id === edge.sourceHandle));
+      setEdges(nextEdges);
+    }
     const nextNodes = nodes.map(node => node.id === selectedId ? { ...node, data } : node);
     capture(); setNodes(nextNodes); setDraft(data);
     setDraftChanged(false); changed(); setNotice("配置已保存");
-    return { nodes: nextNodes, edges };
+    return { nodes: nextNodes, edges: nextEdges };
   };
   const updateDraft = (updater: (d: PhaseData) => PhaseData) => { setDraft((d) => d ? updater(d) : d); setDraftChanged(true); };
   const config = (key: string, value: WorkflowConfigValue) => updateDraft((d) => ({ ...d, config: { ...d.config, [key]: value } }));
@@ -742,35 +799,135 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     updateDraft((d) => ({ ...d, mappings: { ...d.mappings, [key]: m } }));
     if (value === "fixed") requestAnimationFrame(() => document.getElementById(`p2-field-${key}-fixed`)?.focus());
   };
-  const openLibrary = useCallback((ctx: { source?: string; edge?: string } | null = null) => {
+  const openLibrary = useCallback((ctx: AddContext | null = null) => {
     setLibraryMode("operator"); setLibraryQuery(''); setLibrary(true); setExpandedDock(false); setAddContext(ctx); setThreeColumns(false);
   }, []);
+  const closeLibrary = useCallback(() => { setLibrary(false); setAddContext(null); }, []);
+  useEffect(() => {
+    if (!library || !addContext) return;
+    const cancel = (event: KeyboardEvent) => { if (event.key === "Escape") closeLibrary(); };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [library, addContext, closeLibrary]);
+  const openFrom = (id: string) => {
+    if (!lean) { openLibrary({ source: id }); return; }
+    if (draftChanged) { setNotice("请先保存当前配置，再添加节点"); return; }
+    const source = nodes.find(node => node.id === id);
+    if (!source) return;
+    const outgoing = edges.filter(edge => edge.source === id);
+    const first = nodes.find(node => node.id === outgoing[0]?.target);
+    const empty = source.data.operatorId === "control.start" && first?.data.kind === "result" && outgoing.length === 1;
+    const isBranch = source.data.operatorId === routeRelayId || !!outgoing.length && !empty;
+    openLibrary(empty ? { edge: outgoing[0].id } : { source: id, branch: isBranch });
+    // Keep the selected outlet visible even when the library is already open over the canvas.
+    setCenter(source.position.x + 32, source.position.y + 46, { zoom: getZoom(), duration: 170 });
+  };
+  const addEdge = library && addContext?.edge ? edges.find(edge => edge.id === addContext.edge) : undefined;
+  const addSource = library && addContext && nodes.find(node => node.id === (addEdge?.source ?? addContext.source));
+  const addBranch = Boolean(addSource && addContext?.branch);
+  const insertInstead = addSource && edges.find(edge => edge.source === addSource.id);
+  const addTitle = addBranch ? "添加分支" : addEdge ? "插入节点" : addSource ? "添加后续节点" : "添加节点";
+  const nodeChoices = addSource && !addEdge ? nodes.filter(node =>
+    !node.data.readOnly && node.id !== addSource.id && node.data.operatorId !== "control.start" &&
+    node.data.operatorId !== routeRelayId && !edges.some(edge => edge.target === node.id) &&
+    !upstreamOf(addSource.id, nodes, edges).some(parent => parent.id === node.id)) : [];
+  const cancelBranch = useCallback(() => setPendingBranch(null), []);
+  const planBranch = (source: PhaseNode, target: PhaseNode) => {
+    if (draftChanged) { setNotice("请先保存当前节点配置"); return; }
+    if (target.data.operatorId === routeRelayId) { setNotice("这里会自动添加分支中继，请直接选择下游节点"); return; }
+    const existing = nodes.some(node => node.id === target.id);
+    const direct = edges.filter(edge => edge.source === source.id);
+    const first = nodes.find(node => node.id === direct[0]?.target);
+    const current = source.data.operatorId === routeRelayId ? source : direct.length === 1 && first?.data.operatorId === routeRelayId ? first : undefined;
+    const outgoing = current ? edges.filter(edge => edge.source === current.id) : direct;
+    if (outgoing.length >= portLimit) { setNotice("每个分叉点最多 5 条分支"); return; }
+    if (outgoing.some(edge => edge.target === target.id)) { setNotice("该节点已连接到分支"); return; }
+    if (existing && edges.some(edge => edge.target === target.id)) {
+      setNotice("这个节点已有上游，请先断开原连线或选择独立节点"); return;
+    }
+    const initial = current ?? makeNode(routeRelayId, allocateNodeId(), source.position.x + 205, source.position.y);
+    const ports = [...relayPorts(initial.data)];
+    while (ports.length <= outgoing.length) {
+      ports.push({ id: "branch-" + crypto.randomUUID(), mode: ports[0].mode, value: "" });
+    }
+    const port = current ? ports.find(item => !outgoing.some(edge => edge.sourceHandle === item.id))! : ports[outgoing.length];
+    const nextEdges = current ? [...edges] : [
+      ...edges.filter(edge => edge.source !== source.id),
+      makeEdge(source.id, initial.id),
+      ...outgoing.map((edge, index) => ({ ...edge, source: initial.id, sourceHandle: ports[index].id })),
+    ];
+    nextEdges.push(makeEdge(initial.id, target.id, { sourceHandle: port.id }));
+    const nextNodes = nodes.map(node => {
+      if (current || node.parentId || node.position.x <= source.position.x + 50) return node;
+      return { ...node, position: { ...node.position, x: node.position.x + 205 } };
+    });
+    if (!current) nextNodes.push(initial);
+    const sources = relaySources(initial.id, nextNodes, nextEdges);
+    const firstSource = sources[0];
+    const relay: PhaseNode = { ...initial, data: {
+      ...initial.data, relayPorts: current ? ports : newRelayPorts(ports, firstSource),
+      mappings: !current && firstSource ? { [routeRelayInput]: {
+        sourceType: "upstream", sourceNodeId: firstSource.nodeId, sourceField: firstSource.field,
+      } } : initial.data.mappings,
+    } };
+    const destination = nextNodes.find(item => item.id === target.id);
+    const position = destination && destination.position.x >= relay.position.x + 155
+      ? destination.position : nextNodePosition(relay, nextNodes.filter(item => item.id !== target.id));
+    if (!existing) nextNodes.push({ ...target, position });
+    else if (destination && !edges.some(edge => edge.source === target.id)) {
+      nextNodes[nextNodes.indexOf(destination)] = { ...destination, position };
+    }
+    // A standalone target would leave the new branch unpublishable. Add just
+    // its terminal, never replace an existing chain. Undo removes both changes.
+    if (target.data.kind !== "result" && !edges.some(edge => edge.source === target.id)) {
+      const endpoint = nextNodePosition({ ...target, position }, nextNodes);
+      const end = makeNode("control.result", allocateNodeId(), endpoint.x, endpoint.y, { label: "结束" });
+      nextNodes.push(end);
+      nextEdges.push(makeEdge(target.id, end.id));
+    }
+    closeLibrary();
+    setPendingBranch({ nodes: nextNodes, edges: nextEdges, relay });
+  };
+  const confirmBranch = () => {
+    if (!pendingBranch) return;
+    const { nodes: staged, edges: nextEdges, relay } = pendingBranch;
+    const nextNodes = staged.map(node => node.id === relay.id ? relay : node);
+    const prepared = prepareGraphInputs(nextNodes, nextEdges);
+    capture();
+    setNodes(prepared.nodes); setEdges(nextEdges); changed(); choose(relay.id, prepared.nodes);
+    setNotice("已添加分支，点击中继可预览去向。可撤销本次添加。");
+    requestAnimationFrame(() => fitView({ padding: 0.16, maxZoom: 1, duration: 180 }));
+    setPendingBranch(null);
+  };
   const addCandidate = (candidate: Candidate, dropPosition?: { x: number; y: number }) => {
     const currentCandidate = activeCandidates.find((item) => item.id === candidate.id);
     const selectedCandidate = currentCandidate && selectCapabilityVersion(currentCandidate, candidate.flow?.version);
     const c = selectedCandidate;
     if (!c || !canUseCapability(c) || !capabilityIsOnline(c)) { setNotice("该能力已不可用，请重新检索"); return; }
     if (draftChanged) { setNotice("请先保存当前节点配置，再添加节点"); return; }
-    capture();
-    const currentEdge = !dropPosition ? edges.find((e) => e.id === addContext?.edge) : undefined;
-    const sourceNode = !dropPosition ? nodes.find((n) => n.id === (currentEdge?.source ?? addContext?.source)) : undefined;
+    const currentEdge = addEdge;
+    const sourceNode = addSource || undefined;
+    if (addContext && library && (!sourceNode || (addContext.edge && !currentEdge))) { closeLibrary(); setNotice("来源已变化，请重新选择节点"); return; }
     const targetNode = currentEdge && nodes.find((n) => n.id === currentEdge.target);
     const rect = stage.current?.getBoundingClientRect();
     const middle = screenToFlowPosition({ x: (rect?.left ?? 0) + (rect?.width ?? 900) / 2, y: (rect?.top ?? 100) + (rect?.height ?? 500) / 2 });
     const pos = dropPosition ?? (sourceNode ? currentEdge ? { x: sourceNode.position.x + 210, y: sourceNode.position.y } : nextNodePosition(sourceNode, nodes) : c.flow ? { x: middle.x, y: Math.max(middle.y, ...nodes.filter((n) => !n.parentId).map((n) => n.position.y + 165)) } : middle);
     const id = allocateNodeId();
     const node: PhaseNode = c.flow ? { id, type: "phase2", position: pos, data: { operatorId: c.id, label: c.name, kind: "flow", flowId: c.id, flowVersion: c.flow.version, source: c.source, config: {}, mappings: {}, validationCount: 0 } } : makeNode(c.operatorId ?? c.id, id, pos.x, pos.y, { ...(c.purpose ? { purpose: c.purpose, label: c.name } : {}) });
+    if (sourceNode && addBranch) { planBranch(sourceNode, node); return; }
+    if (currentEdge && node.data.kind === "result") { setNotice("结束节点只能放在线路末尾"); return; }
+    capture();
     // Insertion changes explicit edges; it never silently guesses field mappings.
     const nextNodes = [...nodes.map((n) => !dropPosition && targetNode && n.position.x >= targetNode.position.x && !n.parentId ? { ...n, position: { ...n.position, x: n.position.x + 210 } } : n), node];
     const isRelay = node.data.operatorId === routeRelayId;
     const nextEdges = currentEdge ? [
       ...edges.filter((edge) => edge.id !== currentEdge.id),
       makeEdge(currentEdge.source, id, { sourceHandle: currentEdge.sourceHandle }),
-      ...(isRelay ? [] : [makeEdge(id, currentEdge.target, { targetHandle: currentEdge.targetHandle })]),
+      makeEdge(id, currentEdge.target, { sourceHandle: isRelay ? "0" : undefined, targetHandle: currentEdge.targetHandle }),
     ] : sourceNode ? [...edges, makeEdge(sourceNode.id, id)] : edges;
     setNodes(nextNodes); setEdges(nextEdges); changed(); setNotice(isRelay ? "分支中继已添加，请选择读取字段，并从 0 和 1 出口接线。" : "节点已添加；请检查输入来源。可撤销添加与接线。");
-    if (!dropPosition) {
-      choose(id, nextNodes); setLibrary(false);
+    if (!dropPosition || sourceNode) {
+      choose(id, nextNodes); closeLibrary();
       window.setTimeout(() => setCenter(pos.x + 80, pos.y + 55, { zoom: Math.min(getZoom(), 1), duration: 220 }), 80);
     }
 
@@ -812,11 +969,17 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     const sourceNode = nodes.find((node) => node.id === connection.source);
     const targetNode = nodes.find((node) => node.id === connection.target);
     if (sourceNode?.data.operatorId === routeRelayId) {
-      if (connection.sourceHandle !== "0" && connection.sourceHandle !== "1") return;
+      if (!relayPorts(sourceNode.data).some(port => port.id === connection.sourceHandle)) return;
       if (edges.some(edge => edge.source === sourceNode.id && edge.sourceHandle === connection.sourceHandle)) {
         setNotice(`出口 ${connection.sourceHandle} 已有连线，请先删除原连线。`);
         return;
       }
+    }
+    if (sourceNode?.data.readOnly || targetNode?.data.readOnly) return;
+    if (lean && sourceNode && targetNode && sourceNode.data.operatorId !== routeRelayId &&
+        !getOperatorRoutes(sourceNode.data.operatorId).length && edges.some(edge => edge.source === sourceNode.id)) {
+      planBranch(sourceNode, targetNode);
+      return;
     }
     const exactFields = sourceNode && targetNode ? availableOutputFields(sourceNode.id, nodes, edges) : [];
     let autoMapped = false;
@@ -886,8 +1049,11 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setDock(forTrial ? "setup" : "validation"); setLibrary(false); setExpandedDock(true); setThreeColumns(false); return true;
   };
   const launchSetup = () => {
-    if (nodes.some(node => node.data.operatorId === routeRelayId)) {
-      setNotice("请在分支中继的配置面板预览 0、1 和未命中。");
+    const relay = nodes.find(node => node.data.operatorId === routeRelayId);
+    if (relay) {
+      if (draftChanged) { setNotice("请先保存当前配置"); return; }
+      focusNode(relay.id);
+      setNotice("输入样本字段值可预览分支去向。发布到执行器后，可模拟完整链路。");
       return;
     }
     if (run?.phase === "running") { setViewedRunId(null); setDock("run"); setExpandedDock(true); return; }
@@ -1140,11 +1306,14 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       setSaved(true); setNotice('草稿已应用于本次演示'); return true;
     } catch { setNotice('草稿保存失败，请重试'); return false; }
   };
-  const boundary = lean ? nodes.find(isSplitOperator) : undefined;
+  // Legacy group trials model linear TOS splits only. A routed graph previews
+  // predicates on the relay and runs the full branch plan in its executor.
+  const groupedTrial = lean && !nodes.some(node => node.data.operatorId === routeRelayId);
+  const boundary = groupedTrial ? nodes.find(isSplitOperator) : undefined;
   let segments: { nodeIds: string[]; labels: string[] }[] | undefined;
-  try { if (lean) segments = publicationSegments({ nodes, edges }); } catch { /* Validation reports cycles. */ }
+  try { if (groupedTrial) segments = publicationSegments({ nodes, edges }); } catch { /* Validation reports cycles. */ }
   let boundaries: ReturnType<typeof trialBoundaries> = [];
-  try { if (lean) boundaries = trialBoundaries({ nodes, edges }); } catch { /* The graph validator reports cycles. */ }
+  try { if (groupedTrial) boundaries = trialBoundaries({ nodes, edges }); } catch { /* The graph validator reports cycles. */ }
   let trialPrepared: ReturnType<typeof compileTrialHandoff> | undefined;
   try { if (segments && trialScope?.revision === revision) trialPrepared = compileTrialHandoff({ nodes, edges }, trialScope.index, trialSample); } catch { /* The scope selector reports invalid groups. */ }
   const trialGraph = trialPrepared?.graph;
@@ -1188,13 +1357,16 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   };
   const openLocalPublish = (purpose?: 'trial') => {
     if (draftChanged) { setNotice('请先保存节点配置'); return; }
-    if (nodes.some(node => node.data.operatorId === routeRelayId)) {
-      setNotice("分支中继当前可保存草稿和预览路由，工作流发布待接入。");
-      return;
-    }
-    const publishIssues = [...checkAvailability({ nodes }), ...getIssues(prepareGraphInputs(nodes, edges).nodes, edges, lean)];
+    const prepared = prepareGraphInputs(nodes, edges);
+    const publishIssues = [...checkAvailability({ nodes }), ...getIssues(prepared.nodes, edges, lean)];
     if (publishIssues.length) { setDock('validation'); setExpandedDock(true); setNotice(publishIssues[0].message); return; }
-    if (saveLocalDraft()) { setPublishPurpose(purpose); setPublishOpen(true); }
+    try {
+      const plan = nodes.some(node => node.data.operatorId === routeRelayId)
+        ? relayPublication({ nodes: prepared.nodes, edges }, node => outputFields(node.data)) : undefined;
+      if (saveLocalDraft()) { setBranchPlan(plan); setPublishPurpose(purpose); setPublishOpen(true); }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "请检查分支配置");
+    }
   };
   const trialNodeIds = trialGraph ? new Set(trialGraph.nodes.map(node => node.id)) : undefined;
   const handoffInputs = new Map<string, NonNullable<PhaseData["handoffInputs"]>>();
@@ -1210,10 +1382,11 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     handoffInputs.set(boundary.targetNodeId, [...(handoffInputs.get(boundary.targetNodeId) ?? []), input]);
   }
   const keyedNodes = nodes.map((n) => {
-    const relayTargets = n.data.operatorId === routeRelayId ? Object.fromEntries(edges
-      .filter(edge => edge.source === n.id && edge.sourceHandle)
-      .map(edge => [edge.sourceHandle!, nodes.find(node => node.id === edge.target)?.data.label ?? "待连接"])) : undefined;
-    return { ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, relayTargets, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffInputs: handoffInputs.get(n.id), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onExpand: expandFlow } };
+    const relayTargets = n.data.operatorId === routeRelayId ? relayTargetsFor(n.id, nodes, edges) : undefined;
+    const addHint = addSource && addSource.id === n.id ? addTitle + " · 请选择节点" : undefined;
+    const hasNext = edges.some(edge => edge.source === n.id && !(n.data.operatorId === "control.start" && nodes.find(node => node.id === edge.target)?.data.kind === "result"));
+    const addLabel = lean && (hasNext || relayTargets) ? "在" + n.data.label + "后添加分支" : undefined;
+    return { ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, relayTargets, addLabel, addHint, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffInputs: handoffInputs.get(n.id), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: openFrom, onExpand: expandFlow } };
   });
   const keyedEdges = edges.map((e) => {
     const source = nodes.find((node) => node.id === e.source);
@@ -1233,23 +1406,10 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const renderInspector = (wide = false) => {
     if (!draft || !selectedId) return null;
     if (draft.operatorId === routeRelayId) {
-      const sources = upstreamOf(selectedId, nodes, edges).flatMap(node =>
-        availableOutputFields(node.id, nodes, edges).filter(relaySupportsField).map(field => ({
-          nodeId: node.id, nodeName: node.data.label, field: field.key, type: field.type,
-        })),
-      );
-      const routes = getOperatorRoutes(routeRelayId).map(port => {
-        const edge = edges.find(link => link.source === selectedId && link.sourceHandle === port.id);
-        return { value: port.label, target: nodes.find(node => node.id === edge?.target)?.data.label };
-      });
-      return <RouteRelayInspector key={selectedId} nodeId={selectedId} sources={sources} routes={routes}
-        binding={draft.mappings[routeRelayInput]} dirty={draftChanged} readOnly={draft.readOnly}
-        onClose={() => requestChoose(null)} onSave={saveConfig} onChange={binding => updateDraft(data => {
-          const mappings = { ...data.mappings };
-          if (binding) mappings[routeRelayInput] = binding;
-          else delete mappings[routeRelayInput];
-          return { ...data, mappings };
-        })} />;
+      return <RouteRelayInspector key={selectedId} nodeId={selectedId} sources={relaySources(selectedId, nodes, edges)}
+        targets={relayTargetsFor(selectedId, nodes, edges)} data={draft} dirty={draftChanged}
+        onClose={() => requestChoose(null)} onSave={saveConfig} onAdd={() => openFrom(selectedId)}
+        onChange={data => updateDraft(() => data)} />;
     }
     const rateFields = op?.config.filter((field) => isRateField(field.key)) ?? [];
     const rateGroup = op?.kind === "handler" && <section className="p2-runtime">
@@ -1495,13 +1655,13 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     <main className={`p2-workspace ${workspace.origin || (recentDraftId && recentDraftId !== workspace.id) ? "has-origin" : ""} ${(selectedId || inspectedBoundary) && !threeColumns ? "has-inspector" : ""}`}>
       <div className="p2-central">
         <div className="p2-canvas" inert={groupTrialRunning} style={{ bottom: canvasBottom }} ref={stage} tabIndex={0} aria-label="工作流画布" onCopy={copyCanvasReference} onKeyDown={event => { if ((event.key === 'Delete' || event.key === 'Backspace') && !event.nativeEvent.isComposing && !(event.target as Element).closest('input,textarea,select,[contenteditable=true],[role=textbox]') && canDeleteSelection) { event.preventDefault(); event.stopPropagation(); removeSelected(); } }} onPointerDown={(event) => { if (!(event.target as Element).closest("input,textarea,select,button,[contenteditable=true]")) event.currentTarget.focus({ preventScroll: true }); }}>
-          <ReactFlow onDrop={dropCapability} onDragOver={(event) => { if (event.dataTransfer.types.includes(CAPABILITY_DRAG_MIME)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }} nodes={keyedNodes} edges={keyedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeDragStart={capture} onNodeDragStop={() => { changed(); }} onConnect={onConnect} onNodeClick={(_, n) => requestChoose(n.id)} onPaneClick={() => requestChoose(null)} onEdgeClick={(_, edge) => openEdge(edge.id)} fitView fitViewOptions={{ padding: 0.12, maxZoom: 1 }} minZoom={0.3} maxZoom={1.5} panOnDrag={canvasMode === "pan"} selectionOnDrag={canvasMode === "select"} deleteKeyCode={null} proOptions={{ hideAttribution: true }}>
+          <ReactFlow onDrop={dropCapability} onDragOver={(event) => { if (event.dataTransfer.types.includes(CAPABILITY_DRAG_MIME)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }} nodes={keyedNodes} edges={keyedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeDragStart={capture} onNodeDragStop={() => { changed(); }} onConnect={onConnect} onNodeClick={(_, n) => requestChoose(n.id)} onPaneClick={() => { if (library && addContext) closeLibrary(); requestChoose(null); }} onEdgeClick={(_, edge) => openEdge(edge.id)} fitView fitViewOptions={{ padding: 0.12, maxZoom: 1 }} minZoom={0.3} maxZoom={1.5} panOnDrag={canvasMode === "pan"} selectionOnDrag={canvasMode === "select"} deleteKeyCode={null} proOptions={{ hideAttribution: true }}>
             <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#dce0e6" />
             <Controls showInteractive={false} position="bottom-left" />
             <MiniMap position="bottom-right" style={{ width: 120, height: 76 }} pannable zoomable nodeColor="#dbe8f8" />
           </ReactFlow>
           <FloatingDock items={[
-            { title: "添加节点", icon: <Plus size={17} />, onClick: () => library ? setLibrary(false) : openLibrary(), active: library, className: "p2-toolbar-add" },
+            { title: "添加节点", icon: <Plus size={17} />, onClick: () => library ? closeLibrary() : openLibrary(), active: library, className: "p2-toolbar-add" },
             { title: "撤销", icon: <Undo2 size={17} />, onClick: undo, disabled: !historyCounts.undo, separator: true },
             { title: "重做", icon: <Redo2 size={17} />, onClick: redo, disabled: !historyCounts.redo },
             { title: "拖动画布", icon: <Hand size={17} />, onClick: () => setCanvasMode("pan"), active: canvasMode === "pan", separator: true },
@@ -1513,7 +1673,20 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
               if (diagnosis) { setDiagnoserEnabled(true); setDiagnosisOpen(true); }
             } },
           ]} />
-          {lean ? library && <BasicLibrary initialQuery={libraryQuery} candidates={activeCandidates} onAdd={addCandidate} onClose={() => setLibrary(false)} /> : <CapabilityDiscovery open={library} mode={libraryMode} candidates={activeCandidates} flows={activeFlows} sourceOperatorId={libraryMode === "operator" ? nodes.find((node) => node.id === (edges.find((edge) => edge.id === addContext?.edge)?.source ?? addContext?.source))?.data.operatorId : undefined} contextLabel={addContext?.edge ? "插入到当前连线" : addContext?.source ? `添加到 ${nodes.find((node) => node.id === addContext.source)?.data.label} 后` : undefined} onClose={() => setLibrary(false)} onMode={setLibraryMode} onAdd={addCandidate} onFork={forkFlow} />}
+          {lean ? library && <BasicLibrary key={addContext?.source ?? addContext?.edge ?? "all"} initialQuery={libraryQuery}
+            title={addTitle} candidates={activeCandidates.filter(candidate => !(addBranch && candidate.id === routeRelayId || addEdge && candidate.id === "control.result"))}
+            onAdd={addCandidate} onClose={closeLibrary}
+            context={addSource && <div className="p2-add-context">
+              <strong>{addSource.data.label} → {addBranch ? "新分支" : "新节点"}</strong>
+              <div>{addBranch ? "选择去向后设置分流条件。取消将保留原线路。" : "从下方选择节点，或拖入画布自动连线。"}</div>
+              {insertInstead && addBranch && addSource.data.operatorId !== routeRelayId && <button onClick={() => openLibrary({ edge: insertInstead.id })}>改为在原线路中插入节点</button>}
+              {!!nodeChoices.length && <select value="" aria-label="选择画布上的节点" onChange={event => {
+                const target = nodeChoices.find(node => node.id === event.target.value);
+                if (!target) return;
+                if (addBranch) planBranch(addSource, target);
+                else { onConnect({ source: addSource.id, target: target.id, sourceHandle: null, targetHandle: null }); closeLibrary(); }
+              }}><option value="">选择画布上的节点</option>{nodeChoices.map(node => <option key={node.id} value={node.id}>{node.data.label}</option>)}</select>}
+            </div>} /> : <CapabilityDiscovery open={library} mode={libraryMode} candidates={activeCandidates} flows={activeFlows} sourceOperatorId={libraryMode === "operator" ? nodes.find((node) => node.id === (edges.find((edge) => edge.id === addContext?.edge)?.source ?? addContext?.source))?.data.operatorId : undefined} contextLabel={addContext?.edge ? "插入到当前连线" : addContext?.source ? `添加到 ${nodes.find((node) => node.id === addContext.source)?.data.label} 后` : undefined} onClose={() => setLibrary(false)} onMode={setLibraryMode} onAdd={addCandidate} onFork={forkFlow} />}
           {threeColumns && draft && <div className="p2-three-columns"><header><strong>输入 · 配置 · 输出对照</strong><button onClick={() => setThreeColumns(false)}><ArrowLeft size={15} />返回画布</button></header><div><section><h3>输入定义</h3><p>本次试跑数据统一在底部结果区查看。</p>{inputFields(draft).map((f) => <div className="p2-config-block" key={f.key}><label>{f.key}</label><small>{f.type} · {f.semanticType}</small><code>来源：{draft.mappings[f.key]?.sourceField ?? "未绑定"}</code></div>)}</section>{renderInspector(true)}<section><h3>输出定义</h3><p>以下为字段定义；实际产出见底部试跑结果。</p>{outputFields(draft).map((f) => <div className="p2-config-block" key={f.key}><label>{f.key}</label><small>{f.type}</small></div>)}</section></div></div>}
         </div>
         {dock !== "none" && <TrialDock height={dockHeight} setHeight={setDockHeight} maximized={dockMaximized} setMaximized={setDockMaximized} className={`${dock === "validation" ? "validation" : ""} ${library ? "with-library" : ""} ${(selectedId || inspectedBoundary) && !threeColumns ? "with-inspector" : ""}`} expanded={expandedDock} onExpanded={(expanded) => { if (expanded) setLibrary(false); setExpandedDock(expanded); }}
@@ -1567,7 +1740,13 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     {pendingSelection && <Modal title="当前配置尚未保存" onClose={() => setPendingSelection(null)}><p>切换前，保留或放弃本次节点或连线配置。</p><footer><Button variant="outline" onClick={() => setPendingSelection(null)}>继续编辑</Button><Button variant="outline" onClick={() => switchSelection(pendingSelection)}>放弃修改</Button><Button disabled={Boolean(draftFieldError)} onClick={() => { const next = saveConfig(); if (next) switchSelection(pendingSelection, next); }}>保存并切换</Button></footer></Modal>}
     {mappingOpen && <Modal title="连线与字段来源" onClose={() => setMappingOpen(false)}><p>连线表达处理顺序。输入绑定在目标节点抽屉中配置，可搜索全部可达上游字段。</p><p>字段类型或结构不兼容时，需显式使用字段映射／转换；接线不会自动猜测对应关系。</p><footer><Button variant="outline" onClick={() => { const edge = edges.find((e) => e.id === inspectedEdge); if (edge && !nodes.find((n) => n.id === edge.target)?.data.readOnly) { setMappingOpen(false); focusNode(edge.target); } }}>配置目标节点</Button><Button variant="outline" disabled={Boolean(nodes.find((n) => n.id === edges.find((e) => e.id === inspectedEdge)?.target)?.data.readOnly)} onClick={() => { capture(); setEdges((es) => es.filter((e) => e.id !== inspectedEdge)); changed(); setMappingOpen(false); setNotice("连线已删除，可撤销；请检查输入绑定"); }}>删除连线</Button><Button onClick={() => setMappingOpen(false)}>返回画布</Button></footer></Modal>}
     {schemaImport && <Modal title="导入已有 JSON Schema" onClose={() => setSchemaImport(false)}><p>粘贴项目经理已有的 Schema，先预览再替换当前输出列。嵌套字段会展开为平级列，文本列表会改为逗号分隔的文本；业务提示词由你核对。</p><Textarea aria-label="已有 JSON Schema" rows={7} placeholder={'{"type":"object","properties":{...}}'} value={schemaText} onChange={(event) => { setSchemaText(event.target.value); setImportPreview(null); setSchemaError(""); }} />{schemaError && <p className="p2-error" role="alert">{schemaError}</p>}{importPreview && <div className="p2-import-preview"><strong>将生成 {importPreview.fields.length} 个平级输出列</strong>{importPreview.changes.map((change) => <p key={change}>{change}</p>)}<div className="p2-check-fields">{importPreview.fields.map((field) => <span key={field.key}>{field.key}</span>)}</div><small>导入会替换现有列；删除或改名的已有下游引用将提示失效。</small></div>}<footer><Button variant="outline" onClick={() => setSchemaImport(false)}>取消</Button><Button variant="outline" onClick={() => { try { setImportPreview(importOutputSchema(schemaText)); setSchemaError(""); } catch (error) { setSchemaError(error instanceof Error ? error.message : "Schema 无法解析"); } }}>预览输出列</Button><Button disabled={!importPreview} onClick={() => { if (importPreview) { config("AI输出结构", JSON.stringify(importPreview.fields)); setSchemaImport(false); setNotice("输出列已导入，请核对提示词并保存配置"); } }}>应用输出列</Button></footer></Modal>}
-    {publishOpen && lean && (segments && window.parent !== window ? <LocalPublish draftId={entry.id} title={workspace.title} segments={segments} purpose={publishPurpose} onClose={() => setPublishOpen(false)} onPublished={(id) => { setPublishOpen(false); window.parent.postMessage({ type: "hawk:published", executorId: id }, window.location.origin); }} /> : <Modal title={segments ? "发布需拆分为执行器" : "发布工作流"} onClose={() => setPublishOpen(false)}><LocalPublish draftId={entry.id} title={workspace.title} segments={segments} purpose={publishPurpose} onLocateBoundary={() => { setPublishOpen(false); if (boundary) focusNode(boundary.id); }} onClose={() => setPublishOpen(false)} onPublished={(id) => { setPublishOpen(false); window.parent.postMessage({ type: "hawk:published", executorId: id }, window.location.origin); }} /></Modal>)}
+    {pendingBranch && <Modal title="配置分支中继" onClose={cancelBranch}>
+      <RouteRelayInspector nodeId={pendingBranch.relay.id + "-new"} sources={relaySources(pendingBranch.relay.id, pendingBranch.nodes, pendingBranch.edges)}
+        targets={relayTargetsFor(pendingBranch.relay.id, pendingBranch.nodes, pendingBranch.edges)}
+        creating dirty data={pendingBranch.relay.data} onClose={cancelBranch} onSave={confirmBranch}
+        onChange={data => setPendingBranch({ ...pendingBranch, relay: { ...pendingBranch.relay, data } })} />
+    </Modal>}
+    {publishOpen && lean && ((branchPlan ?? segments) && window.parent !== window ? <LocalPublish draftId={entry.id} title={workspace.title} segments={branchPlan ?? segments} branchPlan={branchPlan} purpose={publishPurpose} onClose={() => setPublishOpen(false)} onPublished={(id) => { setPublishOpen(false); window.parent.postMessage({ type: "hawk:published", executorId: id }, window.location.origin); }} /> : <Modal title={branchPlan || segments ? "发布需拆分为执行器" : "发布工作流"} onClose={() => setPublishOpen(false)}><LocalPublish draftId={entry.id} title={workspace.title} segments={branchPlan ?? segments} branchPlan={branchPlan} purpose={publishPurpose} onLocateBoundary={() => { setPublishOpen(false); if (boundary) focusNode(boundary.id); }} onClose={() => setPublishOpen(false)} onPublished={(id) => { setPublishOpen(false); window.parent.postMessage({ type: "hawk:published", executorId: id }, window.location.origin); }} /></Modal>)}
     {publishOpen && !lean && <Modal title="发布固定版本" onClose={() => setPublishOpen(false)}><p>发布将固定当前草稿内容，后续修改继续保留为草稿。</p><div className="p2-callout">当前草稿 {revision} · 基础检查通过</div><footer><Button variant="outline" onClick={() => setPublishOpen(false)}>返回编排</Button><Button onClick={() => { setPublishOpen(false); setNotice("发布服务尚未连接，当前草稿已保留"); }}>确认发布</Button></footer></Modal>}
   </div>;
 }

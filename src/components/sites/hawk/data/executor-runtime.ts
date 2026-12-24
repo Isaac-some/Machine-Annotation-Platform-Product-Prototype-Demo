@@ -1,6 +1,7 @@
 import { applyBranchAction, branchLimitBlocks, tickBranchRun } from './executor-branch-run';
-import { mappingIssue, topologyIssue, workflowTopology } from './executor-topology';
+import { mappingIssue, relayIssue, topologyIssue, workflowTopology, withBatchOutputs } from './executor-topology';
 import { validateStreamInput, type CidSourceKind, endStream } from './executor-streaming';
+import { canInheritBatch, MATERIALS } from './executor-input';
 import { validateDemoCount } from './executor-observation';
 import { startStream, tickStream, validateStreamPolicy, setStreamLimits, resumeStream, streamRunBlockReason, type StreamPolicy } from './executor-streaming';
 import { advanceBatchFinish, appendCompletedResults, beginBatchFinish, exportMembers } from './delivery';
@@ -46,7 +47,7 @@ export function initializeExecutor(workspace: LocalWorkspace, id: string, snapsh
     name: flow.name, workflow: publishedFlowId(flow), status: '初始化',
     total: index === root && executor.inputCount ? executor.inputCount : -1,
     success: 0, failed: 0, filtered: 0, progress: 0, cost: '¥ 0.00',
-    createdAt: now, updatedAt: now, material: '其他', notice: '飞书消息',
+    createdAt: now, updatedAt: now, material: index === root && executor.resourceType ? MATERIALS[executor.resourceType] : '其他', notice: '飞书消息',
     inputResource: index === root ? executor.input ?? '' : '',
     inputFromBatchId: parents[index] === undefined ? undefined : firstId + parents[index]!,
     nodes: orderedNodes(snapshots[flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`]),
@@ -65,10 +66,16 @@ export function setExecutorInput(workspace: LocalWorkspace, id: string, resource
   validateDemoCount(count);
   const executor = workspace.executors.find(item => item.id === id);
   if (!executor?.runtime || executor.runtime.started) throw new Error('执行已开始，本次输入不能更换');
-  if (!/^(tos|cid|local|https?):\/\/.+/i.test(resource.trim()) || !Number.isSafeInteger(count) || count < 1) throw new Error('请填写有效的资源路径与正整数资源数量');
+  const batch = /^batch:\/\/(\d+)$/i.exec(resource.trim());
+  if (batch) {
+    if (!workspace.batches.some(row => row.id === Number(batch[1]) && canInheritBatch(executor, row))) {
+      throw new Error('请选择本项目已完成或已导出且有成功结果的批次');
+    }
+  } else if (!/^(tos|cid|local|https?):\/\/.+/i.test(resource.trim())) throw new Error('请填写有效的资源路径与正整数资源数量');
   const next = copy(workspace);
   const target = next.executors.find(item => item.id === id)!;
   target.input = resource.trim(); target.inputCount = count;
+  target.inputRowKeys = undefined;
   const first = executorBatches(next, target)[workflowTopology(target).root];
   if (!first) throw new Error('请先添加工作流');
   first.inputResource = target.input; first.total = count; first.updatedAt = timestamp();
@@ -76,7 +83,7 @@ export function setExecutorInput(workspace: LocalWorkspace, id: string, resource
 }
 
 /** Save resource and release rules atomically; an invalid form never saves half. */
-export function configureExecutor(workspace: LocalWorkspace, id: string, input: { resource: string; count: number; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy; cidSourceKind?: CidSourceKind }): LocalWorkspace {
+export function configureExecutor(workspace: LocalWorkspace, id: string, input: { resource: string; count: number; inputRowKeys?: string[]; resourceType: NonNullable<LocalExecutor['resourceType']>; settings: ExecutorSettings; runMode?: 'batch' | 'stream'; streamPolicy?: StreamPolicy; cidSourceKind?: CidSourceKind }): LocalWorkspace {
   const original = workspace.executors.find(item => item.id === id);
   if (!original?.runtime) throw new Error('请先暂停，再调整输入及执行器配置');
   if (original.runtime.started && original.runMode === 'stream' && !original.links) {
@@ -89,22 +96,26 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
     }
     return setStreamLimits(workspace, id, { costLimitCents: after.costLimitCents, inputLimit: after.inputLimit, waitingReminderEnabled: after.waitingReminderEnabled, waitingNormalMinutes: after.waitingNormalMinutes, waitingUrgentMinutes: after.waitingUrgentMinutes, targetOutputCount: after.targetOutputCount });
   }
-  if (original.runtime.started && original.links) throw new Error('首次启动后请在分支与成本中调整运行限制');
+  if (original.runtime.started && original.links) throw new Error('首次启动后请在执行器配置中调整运行限制');
   if (original.runtime.state === 'running') throw new Error('请先暂停，再调整输入及执行器配置');
   validateExecutorSettings(input.settings);
   if (original.runtime.started && (input.runMode ?? original.runMode ?? 'batch') !== (original.runMode ?? 'batch')) throw new Error('首次启动后运行方式已锁定');
   if ((input.runMode ?? original.runMode) === 'stream') { validateStreamInput(input.resource);  if (!input.streamPolicy) throw new Error('请填写流式策略'); validateStreamPolicy(input.streamPolicy, input.count); }
   if (original.runtime.started && original.runMode === 'stream' && (input.streamPolicy?.sampleSize !== original.streamPolicy?.sampleSize || input.streamPolicy?.targetUnitCost !== original.streamPolicy?.targetUnitCost)) throw new Error('已启动的执行器不能修改旧版样本设置');
-  if (!['video', 'image', 'audio', 'other'].includes(input.resourceType)) throw new Error('请选择输入资源类型');
+  if (!Object.hasOwn(MATERIALS, input.resourceType)) throw new Error('请选择输入资源类型');
   const next = original.runtime.started ? copy(workspace) : setExecutorInput(workspace, id, input.resource, input.count);
   const executor = next.executors.find(item => item.id === id)!;
   executor.settings = input.settings;
   executor.runMode = input.runMode ?? executor.runMode ?? 'batch';
   executor.streamPolicy = input.streamPolicy;
   if (!original.runtime.started) {
-    executor.cidSourceKind = input.cidSourceKind;
+    if (input.inputRowKeys && (!input.resource.startsWith('local://') || input.inputRowKeys.length !== input.count || input.inputRowKeys.some(key => !key.trim()))) {
+      throw new Error('请检查主键和生成的 CSV 行数');
+    }
+    executor.inputRowKeys = input.inputRowKeys?.slice();
+    executor.cidSourceKind = /^cid:\/\//i.test(input.resource) ? input.cidSourceKind : undefined;
     executor.resourceType = input.resourceType;
-    executorBatches(next, executor)[workflowTopology(executor).root].material = { video: '视频', image: '图片', audio: '音频', other: '其他' }[input.resourceType];
+    executorBatches(next, executor)[workflowTopology(executor).root].material = MATERIALS[input.resourceType];
   }
   return next;
 }
@@ -112,7 +123,10 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
 export function canExecutorAction(workspace: LocalWorkspace, executor: LocalExecutor, action: ExecutorAction): boolean {
   const runtime = executor.runtime;
   if (!runtime) return false;
-  if (action === 'start' && executor.links && (topologyIssue(executor.flows, executor.links) || mappingIssue(executor))) return false;
+  if (action === 'start' && executor.links) {
+    const effective = withBatchOutputs(executor, workspace.batches);
+    if (topologyIssue(executor.flows, executor.links) || relayIssue(effective) || mappingIssue(effective)) return false;
+  }
   const batches = executorBatches(workspace, executor);
   if (executor.links) {
     if (action === 'start') return runtime.state === 'ready' && Boolean(executor.input) && Boolean(executor.inputCount) &&
@@ -290,7 +304,7 @@ export function cloneExecutor(workspace: LocalWorkspace, sourceId: string, optio
     return JSON.parse(JSON.stringify(options.includeConfiguration ? flow : published)) as typeof flow;
   });
   const cloned: LocalExecutor = { id, name: options.name.trim(), description: `克隆自 ${source.name}`, projectId: source.projectId, source: source.source, clonedFrom: sourceId, flowIds: flows.map(f => f.id), flows,
-    links: source.links?.map(link => ({ ...link })),
+    links: structuredClone(source.links),
     fieldMappings: options.includeConfiguration ? structuredClone(source.fieldMappings) : undefined,
     branchTargets: options.includeConfiguration ? structuredClone(source.branchTargets) : undefined,
     totalTarget: options.includeConfiguration ? source.totalTarget : undefined,
@@ -298,6 +312,7 @@ export function cloneExecutor(workspace: LocalWorkspace, sourceId: string, optio
     concurrency: options.includeConfiguration ? source.concurrency : undefined,
     deliveryMode: options.includeConfiguration ? source.deliveryMode : undefined, notification: options.includeConfiguration && source.notification ? { ...source.notification } : undefined,
     streamPolicy: options.includeConfiguration && source.streamPolicy ? { ...source.streamPolicy, costLimitCents: undefined } : undefined,
+    inputRowKeys: options.includeInput ? source.inputRowKeys?.slice() : undefined,
     cidSourceKind: options.includeInput ? source.cidSourceKind : undefined, input: options.includeInput ? source.input : undefined, inputCount: options.includeInput ? source.inputCount : undefined, resourceType: options.includeInput ? source.resourceType : undefined };
   next.executors.push(cloned);
   const snapshots = Object.fromEntries(flows.map((flow, index) => [flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`, { nodes: (executorBatches(workspace, source)[index]?.nodes ?? []).map(node => ({ id: String(node.seq), data: { operatorId: node.operatorId ?? 'clone-snapshot', label: node.name, config: options.includeConfiguration ? node.config : undefined } })) }]));

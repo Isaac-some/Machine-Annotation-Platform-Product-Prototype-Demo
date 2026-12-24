@@ -24,7 +24,7 @@ export interface LocalExecutor {
   referenceUnitCost?: number;
   batchCostLimit?: number;
   speedHistory?: Record<string, number[]>;
-  phase3Demo?: 'branch' | 'total' | 'batch' | 'speed' | 'no-history';
+  phase3Demo?: 'input' | 'branch' | 'total' | 'batch' | 'speed' | 'no-history';
   limitChanges?: { at: number; actor: string; previous: string; next: string }[];
   pmcBridge?: import('./pmc-bridge').PmcBridge;
   runMode?: 'batch' | 'stream';
@@ -40,7 +40,8 @@ export interface LocalExecutor {
   input?: string; concurrency?: number; updatedAt?: string;
   inputCount?: number;
   cidSourceKind?: import('./executor-streaming').CidSourceKind;
-  resourceType?: 'video' | 'image' | 'audio' | 'other';
+  inputRowKeys?: string[];
+  resourceType?: 'video' | 'image' | 'audio' | '3d' | 'other';
   settings?: ExecutorSettings;
   runtime?: {
     batchIds: number[];

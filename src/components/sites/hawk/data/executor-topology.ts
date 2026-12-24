@@ -1,10 +1,13 @@
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import type { PipelineDraft } from './mock-pipelines';
+import { isRelayType, type RelayRule } from '../../../../../openhandle/app/lib/route-rules';
+import { portLimit, ruleIssue } from '../../../../../openhandle/app/lib/relay-ports';
 
+export type { RelayRule };
 export type FieldDefinition = { name: string; type: string; required?: boolean };
-export type WorkflowLink = { from: string; to: string };
+export type WorkflowLink = { from: string; to: string; relay?: RelayRule };
 export type ExecutorTemplate = Pick<LocalExecutor, 'id' | 'name' | 'projectId' | 'flows' | 'links' | 'fieldMappings'>;
-export const MAX_BRANCHES = 5;
+export const MAX_BRANCHES = portLimit;
 
 export function workflowLinks(executor: Pick<LocalExecutor, 'flows' | 'links'>): WorkflowLink[] {
   return executor.links ?? executor.flows.slice(1).map((flow, index) => ({ from: executor.flows[index].id, to: flow.id }));
@@ -34,6 +37,42 @@ export function topologyIssue(flows: PipelineDraft[], links: WorkflowLink[]): st
   if (parents.size !== ids.size - 1) return '请将所有工作流连到同一条执行链路';
 }
 
+/** A fork can be saved before configuration, but every exit needs a rule before start. */
+export function relayIssue(executor: Pick<LocalExecutor, 'flows' | 'links' | 'source'>): string | undefined {
+  const flows = new Map(executor.flows.map(flow => [flow.id, flow]));
+  const groups = new Map<string, WorkflowLink[]>();
+  for (const link of workflowLinks(executor)) {
+    if (!flows.has(link.from) || !flows.has(link.to)) return '分支连线引用了不存在的工作流';
+    const siblings = groups.get(link.from) ?? [];
+    siblings.push(link);
+    groups.set(link.from, siblings);
+  }
+  for (const [from, links] of groups) {
+    const rules = links.flatMap(link => link.relay ? [link.relay] : []);
+    if (links.length === 1 && !rules.length) continue;
+    const source = flows.get(from)!;
+    const label = `「${source.name}」`;
+    if (rules.length !== links.length) return `请补齐${label}的分支中继条件`;
+    const rule = rules[0];
+    if (!rule.id?.trim() || !rule.sourceNodeId?.trim() || !rule.sourceLabel?.trim() ||
+        (executor.source === 'selection' && !source.internalGroup && rule.sourceNodeId !== from)) {
+      return `${label}的分支中继来源已失效，请重新选择上游节点`;
+    }
+    const field = source.outputDefinitions?.find(item => item.name === rule.field);
+    if (!rule.field?.trim() || !source.outputs.includes(rule.field) || (field && !isRelayType(field.type))) {
+      return `${label}的分支中继需读取有效的上游数字或文本字段`;
+    }
+    if (rule.mode !== 'equals' && rule.mode !== 'suffix') return `请选择${label}的分支判断方式`;
+    if (rules.some(item => item.id !== rule.id || item.sourceNodeId !== rule.sourceNodeId ||
+      item.field !== rule.field || item.mode !== rule.mode)) {
+      return `${label}的同组分支须使用同一中继、来源字段和判断方式`;
+    }
+    if (rules.some(item => typeof item.value !== 'string')) return `请填写${label}各分支的判断值`;
+    const issue = ruleIssue(rules, field?.type);
+    if (issue) return `${label}${issue}`;
+  }
+}
+
 export function workflowTopology(executor: Pick<LocalExecutor, 'flows' | 'links'>) {
   const indices = new Map(executor.flows.map((flow, index) => [flow.id, index]));
   const parents: (number | undefined)[] = executor.flows.map(() => undefined);
@@ -45,6 +84,19 @@ export function workflowTopology(executor: Pick<LocalExecutor, 'flows' | 'links'
     children[parent].push(child);
   }
   return { parents, children, root: parents.indexOf(undefined), terminals: children.flatMap((items, i) => items.length ? [] : [i]) };
+}
+
+/** Keep each subtree together on screen. Existing batch IDs and execution indices are unchanged. */
+export function workflowDisplayOrder({ root, children }: ReturnType<typeof workflowTopology>) {
+  const rows = new Set<number>();
+  function visit(index: number) {
+    if (!children[index] || rows.has(index)) return;
+    rows.add(index);
+    children[index].forEach(visit);
+  }
+  visit(root);
+  if (rows.size !== children.length) children.forEach((_, index) => visit(index));
+  return [...rows];
 }
 
 export function workflowDescription(executor: Pick<LocalExecutor, 'flows' | 'links'>) {
@@ -73,6 +125,29 @@ export function totalProducts(executor: LocalExecutor, counts: number[]) {
   return workflowTopology(executor).terminals.reduce((sum, i) => sum + (counts[i] ?? 0), 0);
 }
 
+/** A batch can expose a subset of the published outputs. Never mutate the published snapshot. */
+export function withBatchOutputs(executor: LocalExecutor, batches: LocalWorkspace['batches']): LocalExecutor {
+  if (!executor.links || !executor.runtime) return executor;
+  const fields = new Map(batches.filter(batch => batch.executorId === executor.id).map(batch => [batch.id, batch.outputFields ?? []]));
+  const { batchIds } = executor.runtime;
+  const flows = executor.flows.map((flow, index) => {
+    const enabled = fields.get(batchIds[index]) ?? [];
+    return { ...flow, outputs: flow.outputs.filter(name => enabled.includes(name)),
+      outputDefinitions: flow.outputDefinitions?.filter(field => enabled.includes(field.name)) };
+  });
+  return { ...executor, flows };
+}
+
+export function incompatibleInput(flows: PipelineDraft[], links: WorkflowLink[]) {
+  for (const link of links) {
+    const source = flows.find(flow => flow.id === link.from);
+    const target = flows.find(flow => flow.id === link.to);
+    if (!source || !target) return '连线引用了未选中的工作流';
+    const missing = target.inputs?.find(field => field.required && !mappingOptions(source, field).length);
+    if (missing) return `「${source.name}」没有可传给「${target.name}」必填输入 ${missing.name} 的 ${missing.type} 字段，请更换上游或发布版本。`;
+  }
+}
+
 export function mappingOptions(source: PipelineDraft, target: FieldDefinition) {
   return (source.outputDefinitions ?? source.outputs.map(name => ({ name, type: 'unknown' })))
     .filter(output => output.type.toLowerCase() === target.type.toLowerCase() && !['unknown', 'any'].includes(output.type.toLowerCase()));
@@ -94,11 +169,6 @@ export function mappedValues(executor: LocalExecutor, index: number, values: Rec
   return Object.fromEntries(Object.entries(executor.fieldMappings?.[executor.flows[index].id] ?? {}).flatMap(([target, source]) =>
     Object.hasOwn(values, source) ? [[target, values[source]]] : []));
 
-}
-
-export function selectPrototypeChild(children: number[], sourceRow: number) {
-  // Fixture-only routing. A production executor consumes the actual admission result.
-  return children.length ? children[(sourceRow - 1) % children.length] : undefined;
 }
 
 export function saveExecutorTemplate(workspace: LocalWorkspace, executor: LocalExecutor) {

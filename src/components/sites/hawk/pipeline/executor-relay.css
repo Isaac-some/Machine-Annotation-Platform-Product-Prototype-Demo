@@ -1,0 +1,13 @@
+.hawk-relay-body { display:grid; gap:16px; margin-top:18px; max-height:65vh; overflow:auto; padding:0 2px 6px; font-size:13px; color:#29364b }
+.hawk-relay-body p, .hawk-relay-source > span, .hawk-relay-unmatched span { margin:0; color:#5e6c80; font-size:12px; line-height:1.65 }
+.hawk-relay-source { display:flex; align-items:center; gap:12px; overflow-wrap:anywhere }
+.hawk-relay-source .ant-tag { margin-left:auto }
+.hawk-relay-pair { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:12px }
+.hawk-relay-body label, .hawk-relay-unmatched { display:grid; gap:6px; min-width:0 }
+.hawk-relay-destinations { border:1px solid #e0e7f1; border-radius:8px; background:#f8fafc; padding:0 12px }
+.hawk-relay-destinations > div { display:grid; grid-template-columns:16px minmax(75px,1fr) 20px minmax(80px,1.6fr) auto; gap:8px; align-items:center; padding:10px 0; overflow-wrap:anywhere }
+.hawk-relay-destinations > div + div { border-top:1px solid #e4e8ee }
+.hawk-relay-destinations span { color:#637186; font-size:12px }
+.hawk-relay-destinations code { color:#155db6 }
+.hawk-relay-preview { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; padding-top:14px; border-top:1px solid #ebeff5 }
+.hawk-relay-body [role=status] { color:#155db6 }

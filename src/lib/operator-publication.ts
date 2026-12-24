@@ -1,4 +1,5 @@
 import { demoStorage } from './demo-storage';
+import { DEMO_ACCOUNT_KEY } from './prototype-account';
 export const WORKSPACE_KEY = 'annotation-demo.local-workspace.v2';
 export const OPERATOR_MAP_KEY = 'hawk.stage-map.v1';
 export const OPERATOR_MAP_EVENT = 'hawk-stage-map-change';
@@ -9,7 +10,15 @@ export const DEMO_DRAFT = 'demo-1208-draft';
 const storageTransferIds = new Set(['storage.copy_between', 'demo.object_storage.transfer']);
 export const OFFLINE_CATALOGUE_OPERATOR = 'sample.sidecar_preview';
 
+// In the local access example, only the creator owns the call grant.
+// Looking a capability up or listing it never changes this grant.
+export function operatorCallRestriction(code: string, account = demoStorage.getItem(DEMO_ACCOUNT_KEY) ?? 'liubei') {
+  return code === PREVIEW_OPERATOR && account !== 'liubei' ? '当前账号没有文本字段规范化的调用权限' : undefined;
+}
+
 export function operatorComposeRestriction(code: string) {
+  const denied = operatorCallRestriction(code);
+  if (denied) return denied;
   return storageTransferIds.has(code) ? '高风险算子，不能添加到工作流' : undefined;
 }
 

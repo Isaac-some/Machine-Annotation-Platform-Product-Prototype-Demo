@@ -4,6 +4,7 @@ import { Button, Drawer, Empty, Input, InputNumber, Slider, Space, Tabs, Tag, To
 import operators from '../../../../../openhandle/app/data/operators.json';
 import type { BatchNode, BatchRow, NodeSpeedConfig } from '../data/mock-batches';
 import './node-throughput.css';
+import { NodeInputMapping, type NodeMapping } from './node-input-mapping';
 
 const DEMO_RATES = [82, 26, 23, 22, 21, 20];
 const LONG_DEMO_RATES = [82, 78, 75, 77, 68, 66, 63, 61, 73, 66, 59, 61, 64, 58, 56, 53, 49, 18, 17, 16];
@@ -187,7 +188,10 @@ function invalidSpeed(settings: NodeSpeedConfig, demo: boolean) {
   return Object.values(settings).some(value => value !== undefined && (!Number.isInteger(value) || value < 1 || (demo && value > 128)));
 }
 
-export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, onClose }: {
+export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, onClose, mapping, openAdvanced, onMap }: {
+  mapping?: NodeMapping;
+  openAdvanced?: boolean;
+  onMap?: (values: Record<string, string>, speed?: NodeSpeedConfig) => Promise<boolean>;
   node: BatchNode;
   settings?: NodeSpeedConfig;
   editable: boolean;
@@ -197,6 +201,8 @@ export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, 
 }) {
   const id = useId();
   const [draft, setDraft] = useState<NodeSpeedConfig>(settings ?? {});
+  const [fields, setFields] = useState(mapping?.values ?? {});
+  const [saving, setSaving] = useState(false);
   const operator = nodeOperator(node);
   const [fieldMessage, messageHolder] = message.useMessage();
   const copyField = async (key: string) => {
@@ -208,14 +214,23 @@ export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, 
   );
   const changed = JSON.stringify(draft) !== JSON.stringify(settings ?? {});
 
+  const fieldChanged = mapping && !mapping.locked && JSON.stringify(mapping.values) !== JSON.stringify(fields);
+  const save = async () => {
+    if (fieldChanged && onMap) {
+      setSaving(true);
+      try { if (await onMap(fields, changed && editable ? draft : undefined)) onClose(); }
+      finally { setSaving(false); }
+    } else if (editable && changed && onSave(draft)) onClose();
+  };
   return <Drawer title={`${node.name} · 节点配置`} open mask={false} width="min(440px, 100vw)" onClose={onClose}
     footer={<div className="hawk-node-config-footer">
       <Button onClick={onClose}>关闭</Button>
-      {editable && <Button type="primary" disabled={!changed || invalidSpeed(draft, demo)}
-        onClick={() => { if (onSave(draft)) onClose(); }}>保存配置</Button>}
+      {(editable || (mapping && !mapping.locked)) && <Button type="primary" loading={saving}
+        disabled={(!fieldChanged && !changed) || (changed && invalidSpeed(draft, demo))}
+        onClick={() => void save()}>保存配置</Button>}
     </div>}>
     {messageHolder}
-    <Tabs defaultActiveKey="basic" items={[
+    <Tabs defaultActiveKey={openAdvanced ? "advanced" : "basic"} items={[
       { key: 'basic', label: '基础配置', children: <div className="hawk-node-config-content">
         {(['inputs', 'outputs'] as const).map(direction => {
           const label = direction === 'inputs' ? '输入字段' : '输出字段';
@@ -240,9 +255,10 @@ export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, 
         </div>
       </div> },
       { key: 'advanced', label: '高级配置', children: <div className="hawk-throughput-fields">
+        {mapping && <NodeInputMapping mapping={mapping} values={fields} onChange={setFields} />}
         {advancedFields.length ? <dl>{advancedFields.map(([key, value]) =>
           <div key={key}><dt>{key}</dt><dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd></div>,
-        )}</dl> : <span>此节点快照未包含高级配置</span>}
+        )}</dl> : !mapping && <span>此节点快照未包含高级配置</span>}
         {operator?.description && <section><h4>算子简介</h4><span>{operator.description}</span></section>}
       </div> },
     ]} />

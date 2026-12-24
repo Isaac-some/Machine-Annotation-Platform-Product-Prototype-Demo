@@ -74,3 +74,6 @@
 .hawk-node-field-row{display:flex;align-items:center;gap:8px}
 .hawk-node-field-row .ant-input{min-width:0;height:32px;border-color:#d2dbe7}
 .hawk-node-field-row .ant-btn{flex:none;color:#1766a7}
+.hawk-node-mapping > label { display:grid; gap:5px; margin-top:6px; font-size:13px }
+.hawk-node-mapping .ant-select { width:100% }
+.hawk-node-mapping p { overflow-wrap:anywhere }

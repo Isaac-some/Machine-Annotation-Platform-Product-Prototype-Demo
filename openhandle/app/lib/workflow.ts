@@ -1,3 +1,4 @@
+import type { RelayPort } from "./relay-ports";
 import type { Edge, Node } from "@xyflow/react";
 import { PREVIEW_OPERATOR, operatorComposeRestriction } from "../../../src/lib/operator-publication";
 import { OPERATORS } from "../../../src/components/sites/hawk/data/mock-operators";
@@ -113,6 +114,7 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   flowId?: string;
   flowVersion?: string;
   flowLocked?: boolean;
+  relayPorts?: RelayPort[];
   connectedRouteIds?: string[];
   incomingCount?: number;
   quickAddOperatorIds?: string[];
@@ -173,7 +175,7 @@ const controlOperators: OperatorDefinition[] = [
   {
     id: routeRelayId,
     name: "分支中继",
-    description: "读取一个上游字段，值为 0 或 1 时分别进入对应出口。其他值记为未命中。",
+    description: "按上游字段值或文件后缀分流，可设置 2 至 5 条分支，未命中时停止该条数据。",
     domains: ["control"], capabilities: ["branch"], behavior: "route", cardinality: "1:1", executionPattern: "inline",
     inputs: [{ key: routeRelayInput, type: "Any", required: true, semanticType: "route.value", cardinality: "one" }],
     config: [], outputs: [], risks: [], kind: "control",

@@ -26,3 +26,13 @@ export function useRouter() {
   }, [router]);
 }
 export const publicAsset = (path: string) => (process.env.NEXT_PUBLIC_BASE_PATH || '') + path;
+
+/** Closing a deep-linked panel consumes only the panel request. Keep the selected batch
+ * and allow a second click on the same notification to open the panel again. */
+export function dismissLinkedPanel(...panels: string[]) {
+  const url = new URL(window.location.href);
+  const current = url.searchParams.get('panel');
+  if (!current || !panels.includes(current)) return;
+  url.searchParams.delete('panel');
+  window.history.replaceState(null, '', url.href);
+}

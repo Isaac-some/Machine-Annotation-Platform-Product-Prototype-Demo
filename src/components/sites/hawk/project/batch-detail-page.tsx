@@ -1,11 +1,11 @@
 "use client";
 import { showDiagnosisHistory, useBatchDiagnosisStatus } from "../diagnoser";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { useRouter } from "@/lib/demo-navigation";
+import { dismissLinkedPanel, useRouter } from "@/lib/demo-navigation";
 import { Alert, Breadcrumb, Button, Divider, Form, Input, InputNumber, message, Modal, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
-import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, RobotOutlined, StopOutlined } from "@ant-design/icons";
+import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, StopOutlined } from "@ant-design/icons";
 import { NODE_STATUS, STATUS_PILL, type BatchNode, type BatchRow, type BatchStatus, type BatchSystemConfig, type NodeSpeedConfig } from "../data/mock-batches";
 import { readWorkspace, useWorkspace, writeWorkspace } from "../data/local-workspace";
 import { BatchDeliveryStatus, DeliveryControls, FinishControl, downloadDelivery } from './delivery-controls';
@@ -18,6 +18,8 @@ import { hasBlockingBatchIssues, prepareBatchRetry } from '../data/batch-common'
 import { BatchCommonControls } from './batch-common-controls';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
+import { incomingMapping } from './node-input-mapping';
+import { mappingIssue, withBatchOutputs } from '../data/executor-topology';
 
 const FIELD_OPTIONS = ["dir", "tos_path", "ext", "rowkey"];
 const DEFAULT_CONFIG: BatchSystemConfig = {
@@ -29,6 +31,48 @@ const DEFAULT_CONFIG: BatchSystemConfig = {
 const NODE_W = 246;
 const NODE_H = 84;
 const position = (index: number) => ({ x: (index % 3) * 340, y: Math.floor(index / 3) * 164 });
+
+function BatchDiagnosisButton({ projectId, batchId }: { projectId: number; batchId: number }) {
+  const { running, failed, unreadCount } = useBatchDiagnosisStatus(projectId, batchId);
+  const id = useId();
+  const compact = running || failed;
+  const label = [running ? '诊断中' : failed ? '诊断出错' : '', unreadCount ? unreadCount + ' 条未读' : '', '诊断记录'].filter(Boolean).join(' · ');
+  const eyes = running ? 'M9 24h5 M22 24h5' : failed ? 'M9 26l4-4 M22 22l4 4'
+    : unreadCount ? 'M9 22l4 4 M22 26l4-4' : 'M11 22v5 M24 22v5';
+  return <Tooltip title={label} placement="left">
+    <Button className="hawk-batch-diagnosis-history" type="text" aria-label="诊断记录" aria-description={label}
+      data-running={running} data-failed={failed} data-unread={unreadCount > 0}
+      onClick={() => showDiagnosisHistory(projectId, batchId)}
+      icon={<svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" fill="none">
+        <defs>
+          <radialGradient id={id + '-face'} cx="45%" cy="47%" r="72%">
+            <stop stopColor="#3965E7" /><stop offset=".48" stopColor="#5B88F4" />
+            <stop offset=".78" stopColor="#9FBAFF" /><stop offset="1" stopColor="#D6BCFF" />
+          </radialGradient>
+          <radialGradient id={id + '-badge'}>
+            <stop stopColor="#EA3645" /><stop offset=".6" stopColor="#EE5965" /><stop offset="1" stopColor="#F7A6AC" />
+          </radialGradient>
+        </defs>
+        <path fill={`url(#${id}-face)`} d="M13 0H26A18 18 0 0 0 44 18V31Q44 44 31 44H13Q0 44 0 31V13Q0 0 13 0Z" />
+        <path d={eyes} stroke="white" strokeWidth="4.2" strokeLinecap="round" />
+        <g transform="translate(44 0)">
+          {running && <circle r="11.5" stroke="#E2E7F2" strokeWidth="6.5" />}
+          {(compact || !unreadCount) && <path className={running ? 'hawk-diagnosis-spinner' : undefined}
+            d="M-11.5 0A11.5 11.5 0 0 0 0 11.5" stroke={failed ? '#F5AB36' : '#527FED'} strokeWidth="6.5" />}
+          {failed && <g fill="#F5AB36">
+            <circle cx="1" cy="1" r="3.5" />
+            <path d="M8 -6L14 -12" stroke="#F5AB36" strokeWidth="7" strokeLinecap="round" />
+          </g>}
+          {unreadCount > 0 && <g transform={compact ? 'translate(0 35)' : undefined}>
+            <circle r={compact ? 9 : 15} fill={`url(#${id}-badge)`} stroke="white" strokeWidth="1" />
+            <text textAnchor="middle" y={compact ? 3.5 : 5.5} fill="white" fontSize={compact ? 10 : 16} fontWeight="700">
+              {unreadCount > 99 ? '···' : unreadCount}
+            </text>
+          </g>}
+        </g>
+      </svg>} />
+  </Tooltip>;
+}
 
 function FlowNodeCard({ node, onCost, onRetry, onConfigure, selected, retryEnabled = true }: { node: BatchNode; onCost: () => void; onRetry: () => void; onConfigure: () => void; selected: boolean; retryEnabled?: boolean }) {
   const status = NODE_STATUS[node.status];
@@ -99,6 +143,9 @@ export interface BatchExecutionContext {
   onEditInput: () => void;
   inputEditable: boolean;
   runtimeDetails?: ReactNode;
+  targetReached?: boolean;
+  mappingRequested?: boolean;
+  onMappingClosed?: () => void;
 }
 
 /** Shared by the project batch route and the executor workbench. */
@@ -108,14 +155,41 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
 }) {
   const query = useSearchParams();
   const batchId = batch.id;
-  const diagnosisStatus = useBatchDiagnosisStatus(batch.projectId, batchId);
   const configurationReadOnly = batch.status !== '初始化' || Boolean(execution && !execution.inputEditable);
   const [msg, contextHolder] = message.useMessage();
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [draftFields, setDraftFields] = useState<Array<string | undefined>>([]);
   const [throughputOpen, setThroughputOpen] = useState(query.get('panel') === 'throughput');
   const [configNodeSeq, setConfigNodeSeq] = useState<number>();
-  const configNode = batch.nodes.find(node => node.seq === configNodeSeq);
+  const workspace = useWorkspace();
+  const owner = workspace.executors.find(item => item.id === batch.executorId);
+  const mapping = incomingMapping(owner && withBatchOutputs(owner, workspace.batches), batchId);
+  const boundary = owner?.source === 'canvas' && !!owner.links && !batch.nodes.length;
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const showMapping = Boolean(mapping && (mappingOpen || execution?.mappingRequested));
+  // Map the output of the preceding workflow exactly once, at this batch's input node.
+  const entryNode: BatchNode = batch.nodes[0] ?? { seq: 0, name: batch.name + ' · 输入', cost: '—', status: '待处理' };
+  const configNode = showMapping ? entryNode : batch.nodes.find(node => node.seq === configNodeSeq);
+  const closeNode = () => { setConfigNodeSeq(undefined); setMappingOpen(false); execution?.onMappingClosed?.(); };
+  const saveMapping = async (values: Record<string, string>, speed?: NodeSpeedConfig) => {
+    const current = readWorkspace();
+    const executor = current.executors.find(item => item.id === batch.executorId);
+    const latest = incomingMapping(executor, batchId);
+    if (!executor || !latest || latest.locked || latest.target.id !== mapping?.target.id) {
+      msg.error('当前批次已锁定或发生变化，请重新打开节点配置。');
+      return false;
+    }
+    const updated = { ...executor, fieldMappings: { ...executor.fieldMappings, [latest.target.id]: values } };
+    const issue = mappingIssue({ ...withBatchOutputs(updated, current.batches), links: executor.links?.filter(edge => edge.to === latest.target.id) });
+    if (issue) { msg.error(issue); return false; }
+    const saved = await writeWorkspace({
+      ...current, executors: current.executors.map(item => item.id === executor.id ? updated : item),
+      batches: speed ? current.batches.map(item => item.id === batchId ? { ...item,
+        nodeSpeedSettings: { ...item.nodeSpeedSettings, [entryNode.seq]: speed } } : item) : current.batches,
+    });
+    if (saved) msg.success('节点配置已保存'); else msg.error('保存失败，请重试。');
+    return saved;
+  };
   const [longDemoSettings, setLongDemoSettings] = useState<Record<number, NodeSpeedConfig>>();
   const throughputDemo = query.get('example') === 'throughput';
   const longThroughputDemo = throughputDemo && query.get('nodes') === '20' && batch.nodes.length >= 4;
@@ -184,7 +258,11 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     msg.success('节点配置已应用于本次演示');
     return true;
   };
-  const availableFields = [...new Set([...FIELD_OPTIONS, ...(batch.outputFields ?? [])])];
+  const publishedFlow = owner?.flows[owner.runtime?.batchIds.indexOf(batchId) ?? -1];
+  const flowId = publishedFlow?.id;
+  const requiredOutputs = new Set(owner?.links?.filter(link => link.from === flowId).flatMap(link =>
+    [...(link.relay ? [link.relay.field] : []), ...Object.values(owner.fieldMappings?.[link.to] ?? {})]));
+  const availableFields = [...new Set([...FIELD_OPTIONS, ...(publishedFlow?.outputs ?? []), ...(batch.outputFields ?? []), ...requiredOutputs])];
   const zoom = (value: number) => {
     const next = Math.min(2, Math.max(0.25, value));
     setOffset(previous => ({ x: viewport.width / 2 - (viewport.width / 2 - previous.x) * next / scale, y: viewport.height / 2 - (viewport.height / 2 - previous.y) * next / scale }));
@@ -273,9 +351,10 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     {breadcrumb}
     <div className={`hawk-batch-header${execution?.showRunClock ? ' has-run-clock' : ''}`}>
       <div className="hawk-batch-header-top">
-        <div className="hawk-batch-heading">批次详情<span style={{ color: pill.color, background: pill.bg }}>{batch.status}</span></div>
+        <div className="hawk-batch-heading">批次详情<span style={{ color: pill.color, background: pill.bg }}>{execution?.targetReached && batch.status === '已暂停' ? '分支达标' : batch.status}</span></div>
         <Space size={10} wrap>
           <Select aria-label="通知强度" value={batch.notice} open={noticeOpen} onOpenChange={setNoticeOpen} prefix="通知强度:" style={{ width: 190 }} onChange={notice => { setNoticeOpen(false); if (updateBatch({ notice })) msg.success("通知强度已应用于本次演示"); }} popupRender={menu => <>{menu}<Divider style={{ margin: '4px 0' }} /><Button type="text" block onClick={() => { setNoticeOpen(false); setAlarmOpen(true); }}>梯度告警</Button></>} classNames={{ popup: { root: "hawk-notice-menu" } }} options={["飞书消息", "飞书加急", "短信加急", "电话加急"].map(value => ({ value, label: value }))} />
+          {mapping && <Button onClick={() => { setThroughputOpen(false); setMappingOpen(true); }}>字段映射</Button>}
           <Button onClick={() => { setDraftFields([...(batch.outputFields ?? [])]); setFieldsOpen(true); }}>输出字段</Button>
           <Button onClick={() => { configForm.setFieldsValue({ ...DEFAULT_CONFIG, ...batch.systemConfig, redis: { ...DEFAULT_CONFIG.redis, ...batch.systemConfig?.redis } }); setConfigOpen(true); }}>配 置</Button>
         </Space>
@@ -307,7 +386,14 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       <Popover title={null} trigger="click" placement="bottomLeft" content={<div className="hawk-batch-info">{info.map(([label, value]) => <div key={label}><span>{label}</span><span>{value}</span></div>)}</div>}><Button className="hawk-batch-info-button">批次信息 <CaretRightOutlined /></Button></Popover>
       {(!execution || execution.runtimeDetails) && <Button className="hawk-batch-throughput-button" disabled={!execution?.runtimeDetails && !batch.nodes.length}
         onClick={() => { setConfigNodeSeq(undefined); setThroughputOpen(true); }}>节点运行详情</Button>}
-      {!batch.nodes.length && <div className="hawk-batch-graph-empty">此发布版本仅保留摘要，暂无节点快照</div>}
+      {boundary ? <div className="hawk-batch-graph-empty">
+        <section className="hawk-batch-boundary">
+          <span>{batch.inputFromBatchId ? '分支交付' : '输入分流'}</span>
+          <strong>{batch.name}</strong>
+          {mapping ? <Button size="small" onClick={() => setMappingOpen(true)}>查看输入节点配置</Button> :
+            <span>按中继条件派发到下游批次</span>}
+        </section>
+      </div> : !batch.nodes.length && <div className="hawk-batch-graph-empty">此发布版本仅保留摘要，暂无节点快照</div>}
       <div className="hawk-batch-scene" style={{ width: graphWidth, height: graphHeight, transform: "translate(" + offset.x + "px," + offset.y + "px) scale(" + scale + ")" }}>
         <svg className="hawk-batch-edges" width={graphWidth} height={graphHeight}>{batch.nodes.slice(0, -1).map((node, index) => {
           const current = position(index), next = position(index + 1); const sameRow = current.y === next.y;
@@ -319,11 +405,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} selected={configNodeSeq === node.seq} onConfigure={() => { setThroughputOpen(false); setConfigNodeSeq(node.seq); }} retryEnabled={!execution && !batch.finish && batch.failed > 0 && ["已暂停", "部分失败"].includes(batch.status)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
       </div>
       <div className="hawk-batch-zoom"><Button aria-label="缩小画布" type="text" size="small" icon={<MinusOutlined />} onClick={() => zoom(scale - 0.1)} /><span>{Math.round(scale * 100)}%</span><Button aria-label="放大画布" type="text" size="small" icon={<PlusOutlined />} onClick={() => zoom(scale + 0.1)} /><Button aria-label="适应画布" type="text" size="small" icon={<ExpandOutlined />} onClick={fitView} /></div>
-      <Tooltip title={diagnosisStatus.running ? '诊断中 · 查看诊断记录' : diagnosisStatus.unread ? '有未读诊断结果' : '诊断记录'} placement="left">
-        <Button className="hawk-batch-diagnosis-history" type="primary" shape="circle" size="large"
-          icon={<RobotOutlined />} aria-label="诊断记录" data-running={diagnosisStatus.running} data-unread={diagnosisStatus.unread}
-          onClick={() => showDiagnosisHistory(batch.projectId, batch.id)} />
-      </Tooltip>
+      <BatchDiagnosisButton projectId={batch.projectId} batchId={batch.id} />
       <button className="hawk-batch-minimap" aria-label="小地图：适应画布" onClick={fitView}><svg viewBox={"-30 -30 " + (graphWidth + 60) + " " + (graphHeight + 60)}>{batch.nodes.map((node, index) => <rect key={node.seq} x={position(index).x} y={position(index).y} width={NODE_W} height={NODE_H} rx={8} fill="#fff" stroke="#cbd5e1" strokeWidth={4} />)}<rect x={-offset.x / scale} y={-offset.y / scale} width={viewport.width / scale} height={viewport.height / scale} fill="none" stroke="#91caff" strokeWidth={3} /></svg></button>
     </div>
     <div className="hawk-batch-resources">
@@ -334,14 +416,15 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     {throughputOpen && <NodeThroughputDrawer
       batch={longThroughputDemo ? { ...batch, nodeSpeedSettings } : batch}
       demo={throughputDemo} longDemo={longThroughputDemo} overview={execution?.runtimeDetails}
-      onSave={saveNodeSpeedSettings} onClose={() => setThroughputOpen(false)} />}
-    {configNode && <BatchNodeConfigDrawer key={configNode.seq} node={configNode}
+      onSave={saveNodeSpeedSettings} onClose={() => { setThroughputOpen(false); dismissLinkedPanel('throughput'); }} />}
+    {configNode && <BatchNodeConfigDrawer key={configNode.seq + ':' + showMapping} node={configNode}
+      mapping={configNode.seq === entryNode.seq ? mapping : undefined} openAdvanced={showMapping} onMap={saveMapping}
       settings={nodeSpeedSettings?.[configNode.seq]} demo={throughputDemo}
       editable={throughputDemo || Boolean(nodeSpeedSettings)}
       onSave={settings => saveNodeSpeedSettings({ ...nodeSpeedSettings, [configNode.seq]: settings })}
-      onClose={() => setConfigNodeSeq(undefined)} />}
-    <Modal title="输出字段" open={fieldsOpen} width={560} okText="保 存" cancelText="取 消" onCancel={() => setFieldsOpen(false)} onOk={() => { if (draftFields.some(value => !value)) { msg.warning("请选择输出字段或删除空行"); return; } if (!updateBatch({ outputFields: draftFields as string[] })) return; setFieldsOpen(false); msg.success("输出字段已应用于本次演示"); }}>
-      <Typography.Text type="secondary">共 {draftFields.length} 项</Typography.Text>
+      onClose={closeNode} />}
+    <Modal title="输出字段" open={fieldsOpen} width={560} okText="保 存" cancelText="取 消" onCancel={() => setFieldsOpen(false)} onOk={() => { if (draftFields.some(value => !value)) { msg.warning("请选择输出字段或删除空行"); return; } const used = [...requiredOutputs].find(field => !draftFields.includes(field)); if (used) { msg.warning('「' + used + '」用于分支判断或下游映射，请保留该字段。'); return; } if (!updateBatch({ outputFields: draftFields as string[] })) return; setFieldsOpen(false); msg.success("输出字段已应用于本次演示"); }}>
+      <Typography.Text type="secondary">共 {draftFields.length} 项{requiredOutputs.size > 0 && ' · 分支判断或映射依赖 ' + [...requiredOutputs].join('、')}</Typography.Text>
       <div className="hawk-batch-fields">{draftFields.map((field, index) => <div key={index}><Select aria-label={"输出字段 " + (index + 1)} showSearch value={field} placeholder="请选择输出字段" options={availableFields.filter(value => value === field || !draftFields.includes(value)).map(value => ({ value, label: value }))} onChange={value => setDraftFields(previous => previous.map((item, i) => i === index ? value : item))} /><Button aria-label={"删除输出字段 " + (index + 1)} danger type="text" icon={<DeleteOutlined />} onClick={() => setDraftFields(previous => previous.filter((_, i) => i !== index))} /></div>)}</div>
       <Button type="dashed" block icon={<PlusOutlined />} disabled={draftFields.length >= availableFields.length} onClick={() => setDraftFields(previous => [...previous, undefined])}>新增输出字段</Button>
     </Modal>

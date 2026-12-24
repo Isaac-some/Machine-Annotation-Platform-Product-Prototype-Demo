@@ -1,5 +1,6 @@
 .hawk-executor-workbench{height:100dvh;display:flex;flex-direction:column;background:#f7f9fc;color:#111827;overflow:hidden}
-.hawk-executor-header{height:60px;min-height:60px;padding:0 20px;border-bottom:1px solid #e6ebf2;background:#fff;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hawk-executor-header{flex:none;min-height:60px;padding:6px 20px;border-bottom:1px solid #e6ebf2;background:#fff;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
+.hawk-executor-header > .ant-space { flex-wrap:wrap }
 .hawk-executor-header strong{font-size:16px;max-width:50vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hawk-executor-header>span{font-size:12px;color:#8a94a6}
 .hawk-executor-page-title{font-size:16px;font-weight:600;line-height:1.4;margin:0;max-width:50vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#20242a}
 .hawk-executor-layout{display:grid;grid-template-columns:292px minmax(0,1fr);gap:16px;padding:16px;flex:1;min-height:0}
@@ -13,7 +14,7 @@
 .hawk-executor-main{min-width:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}.hawk-executor-viewing{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;color:#68717b;font-size:12px}.hawk-executor-main>.hawk-batch-page{flex:1;min-height:unset}.hawk-executor-prototype-note{margin:10px 0 0;font-size:12px;color:#68717b;line-height:18px}.hawk-executor-empty{padding:15vh 24px;background:#f7f9fc;min-height:100dvh}
 .hawk-executor-main .hawk-batch-resource-input{width:42%}.hawk-executor-main .hawk-batch-resource-delivery{flex:1;min-width:180px}.hawk-executor-main .hawk-batch-resource-failed.ant-btn{min-width:150px}.hawk-executor-main .hawk-batch-resources{flex-wrap:wrap}.hawk-executor-main .hawk-batch-header-bottom .ant-space{gap:14px!important}
 @media(max-width:1280px){.hawk-executor-layout{grid-template-columns:266px minmax(0,1fr);gap:12px;padding:12px}.hawk-executor-main .hawk-batch-resource-input{width:100%}.hawk-executor-main .hawk-batch-metrics-cost{flex-wrap:wrap;gap:12px}.hawk-executor-main .hawk-batch-estimate{padding-left:20px}.hawk-executor-main .hawk-batch-metrics{gap:16px}.hawk-executor-main .hawk-batch-header-top .ant-space{gap:8px!important}.hawk-executor-main .hawk-batch-header-bottom{gap:10px}.hawk-executor-main .hawk-batch-header-bottom .ant-space{gap:12px!important}}
-@media(max-width:900px){.hawk-executor-layout{grid-template-columns:240px minmax(0,1fr);padding:8px;gap:8px}.hawk-executor-information{padding:14px}.hawk-executor-main .hawk-batch-estimate{padding:0;border:0}.hawk-executor-main .hawk-batch-metrics{gap:12px}.hawk-executor-viewing{flex-wrap:wrap}.hawk-executor-header{padding:0 12px}.hawk-executor-header>span{display:none}.hawk-executor-step-status{display:none}}
+@media(max-width:900px){.hawk-executor-layout{grid-template-columns:240px minmax(0,1fr);padding:8px;gap:8px}.hawk-executor-information{padding:14px}.hawk-executor-main .hawk-batch-estimate{padding:0;border:0}.hawk-executor-main .hawk-batch-metrics{gap:12px}.hawk-executor-viewing{flex-wrap:wrap}.hawk-executor-header{padding-inline:12px}.hawk-executor-header>span{display:none}}
 @media(max-width:640px){.hawk-executor-workbench{height:auto;min-height:100dvh;overflow:visible}.hawk-executor-layout{display:flex;flex-direction:column;min-height:auto}.hawk-executor-sidebar{overflow:visible}.hawk-executor-queue{max-height:250px;overflow-y:auto}.hawk-executor-main{overflow:visible}.hawk-executor-main .hawk-batch-graph{min-height:380px}.hawk-executor-header strong{max-width:44vw}}
 .hawk-executor-workbench .ant-btn,.hawk-executor-workbench .ant-btn:hover,.hawk-executor-workbench .ant-btn:focus,.hawk-executor-workbench .ant-btn:active,.hawk-executor-workbench .ant-btn-primary:not(:disabled){box-shadow:none!important}
 .hawk-executor-sidebar-footer p{color:#5f6874}
@@ -30,19 +31,6 @@
 @media(max-width:640px){.hawk-executor-workbench{height:100dvh;min-height:0;overflow:hidden}.hawk-executor-layout{display:grid;grid-template-columns:180px minmax(0,1fr);flex:1;min-height:0}.hawk-executor-sidebar{overflow:hidden}.hawk-executor-main{overflow:hidden}.hawk-executor-main .hawk-batch-graph{min-height:0}.hawk-executor-information{padding:10px}.hawk-executor-config-grid,.hawk-composer-information{grid-template-columns:minmax(0,1fr)}}
 /* Keep the export controls and batch actions reachable on narrow screens. */
 @media(max-width:640px){.hawk-executor-workbench{height:auto;min-height:100dvh;overflow:visible}.hawk-executor-layout{display:flex;flex-direction:column;min-height:auto}.hawk-executor-sidebar{overflow:visible}.hawk-executor-main,.hawk-executor-main>.hawk-batch-page{overflow:visible;min-height:auto}.hawk-executor-main .hawk-batch-graph{flex:none;min-height:320px}.hawk-executor-main .hawk-batch-resources{grid-template-columns:minmax(0,1fr)}.hawk-executor-main .hawk-batch-resource-failed.ant-btn{min-height:36px}.hawk-executor-queue{max-height:250px;overflow-y:auto}}
-
-/* Source-aligned left workbench behavior. The collapsed card shares the viewport with the queue. */
-.hawk-executor-sidebar{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
-.hawk-executor-information.is-collapsed{padding:12px 14px}
-.hawk-executor-information.is-collapsed .hawk-executor-section-heading{align-items:center}
-.hawk-executor-information.is-collapsed .hawk-executor-section-heading .ant-space{gap:2px!important}
-.hawk-executor-information.is-collapsed .hawk-executor-section-heading>.ant-space>.ant-btn:first-child{color:#155ca9}
-.hawk-executor-information.is-collapsed .hawk-executor-cost-summary{padding:9px 10px;margin-top:8px;grid-template-columns:1fr auto;gap:3px 8px}
-.hawk-executor-information.is-collapsed .hawk-executor-cost-summary>strong{font-size:18px;line-height:23px;grid-column:auto}
-.hawk-executor-information.is-collapsed .hawk-executor-cost-summary>span{font-size:11px}
-.hawk-executor-information.is-collapsed .hawk-executor-cost-summary small{font-size:10px}
-.hawk-executor-information.is-open + .hawk-executor-queue{flex:0 0 430px}
-.hawk-executor-information.is-open + .hawk-executor-queue + .hawk-executor-sidebar-footer{flex:none}
 
 .hawk-executor-resource{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:4px 8px;margin-top:10px;font-size:12px;color:#64748b}
 .hawk-executor-resource>.ant-btn{justify-self:start;padding-inline:0;font-weight:600}
@@ -117,22 +105,8 @@
 .hawk-executor-resume-modal .hawk-executor-resume-footnote{font-size:12px;font-weight:400;line-height:1.7;color:#7b8492;margin:12px 0 0}
 .hawk-executor-resume-modal .ant-modal-confirm-btns{margin-top:20px}
 
-.hawk-executor-queue-body { display: flex; min-height: 0; overflow-y: auto; }
-.hawk-executor-queue-body ol { width: 100%; }
-.has-branches .hawk-executor-queue-body { gap: 2px; }
-.has-branches .hawk-executor-queue-body ol { overflow: visible; min-width: 0; }
-.has-branches .hawk-executor-queue li::before, .has-branches .hawk-executor-step-number { display: none; }
-.has-branches .hawk-executor-queue li > button { gap: 6px; padding: 7px 6px; }
-.has-branches.information-expanded .hawk-executor-queue { flex: 0 0 auto; min-height: 180px; }
-.has-branches.information-expanded .hawk-executor-queue-body { overflow: visible; }
-.has-branches:not(.information-expanded) { overflow-y: hidden; }
-.hawk-executor-information.is-collapsed .hawk-executor-branch-overview { display: none; }
-.hawk-executor-branch-overview { display: grid; gap: 9px; margin-top: 12px; }
 .hawk-branch-settings { display: grid; gap: 12px; max-height: min(65vh, 660px); overflow: auto; padding: 3px 8px 8px 0; }
 .hawk-branch-settings h5 { margin: 0; }
-.hawk-branch-settings-section { display: grid; gap: 6px; padding: 10px 12px; background: #f7f9fc; border-radius: 8px; }
-.hawk-branch-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.hawk-branch-settings-grid label,.hawk-branch-field { display: grid; gap: 4px; }
 .hawk-branch-product,.hawk-branch-total,.hawk-branch-runtime { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
 .hawk-branch-product strong,.hawk-branch-total strong { flex: none; font-variant-numeric: tabular-nums; }
 .hawk-branch-product span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -141,7 +115,40 @@
 .hawk-branch-cost-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; }
 .hawk-branch-cost-metrics div { padding: 12px; background: #f0f6ff; border-radius: 8px; }
 .hawk-branch-cost-metrics dd { font-size: 20px; font-weight: 600; margin: 4px 0 0; }
-.has-branches .hawk-executor-queue li > button { min-height: 78px; }
-.has-branches .hawk-executor-step-content strong,
-.has-branches .hawk-executor-step-content small,
-.has-branches .hawk-executor-step-content code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The input summary and actions stay fixed while the connected batches move together. */
+.hawk-executor-information .hawk-executor-summary { flex-direction:row; align-items:center; margin:0; color:#1f2937; font-size:13px; flex-wrap:wrap }
+.hawk-executor-information .hawk-executor-section-heading { flex-wrap:nowrap }
+.hawk-executor-information .hawk-executor-section-heading .ant-btn { padding:3px 8px; min-height:28px; flex:none }
+.hawk-executor-information .hawk-executor-cost-summary { padding:9px 11px; gap:4px 8px; margin-top:9px }
+.hawk-executor-information .hawk-executor-cost-summary strong { font-size:17px; line-height:22px }
+.hawk-executor-information .hawk-branch-summary strong { grid-column:auto; font-size:14px; line-height:21px; text-align:right }
+.hawk-executor-information .hawk-executor-cost-summary small { font-size:11px }
+.hawk-executor-queue { padding:14px 8px 8px; overflow:hidden }
+.hawk-executor-queue > .hawk-executor-section-heading { padding-bottom:8px }
+.hawk-executor-queue-body { display:flex; gap:3px; min-height:0; overflow:auto; overscroll-behavior:contain; padding-right:2px }
+.hawk-executor-queue-body ol { width:100%; min-width:104px; overflow:visible }
+.hawk-executor-queue li { height:80px }
+.hawk-executor-queue li:not(:last-child)::before { display:none }
+.hawk-executor-queue li>button { height:76px; padding:7px 9px; align-items:center }
+.hawk-executor-step-content > * { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.hawk-executor-step-content small,.hawk-executor-step-content code { margin-top:2px; line-height:17px; font-size:12px }
+.hawk-executor-step-content .hawk-queue-count { font-variant-numeric:tabular-nums; color:#42536b }
+.hawk-queue-count span { color:#a4570d }
+.hawk-executor-sidebar-footer > .ant-btn-link { padding-left:0; margin-bottom:6px }
+@media(min-width:641px) {
+  .hawk-executor-sidebar { overflow-y:auto; overscroll-behavior:contain }
+  .hawk-executor-queue { min-height:130px }
+  .hawk-executor-main { overflow-y:auto }
+  .hawk-executor-main > .hawk-batch-page { flex:1 0 auto; overflow:visible }
+  .hawk-executor-main .hawk-batch-graph { flex:1 0 200px; min-height:200px }
+}
+@media(min-width:641px) and (max-height:560px) {
+  .hawk-executor-header { min-height:46px }
+  .hawk-executor-layout { padding-block:6px }
+  .hawk-executor-information, .hawk-executor-sidebar-footer { padding:6px 10px }
+  .hawk-executor-resource { margin-top:4px; row-gap:2px }
+  .hawk-executor-information .hawk-executor-cost-summary { margin-top:4px; padding:4px 8px; row-gap:2px }
+  .hawk-executor-queue { min-height:118px; padding-block:6px 4px }
+}
+@media(max-width:640px) { .hawk-executor-queue { flex:auto; max-height:295px } }

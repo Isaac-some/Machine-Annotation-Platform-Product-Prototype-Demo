@@ -1,9 +1,12 @@
 import { evaluateAlarm, hasBlockingBatchIssues, newAlarm } from './batch-common';
 import { advanceBatchFinish, beginBatchFinish, cloneWorkspace, type ResultRecord } from './delivery';
 import type { ExecutorAction } from './executor-runtime';
+import { executorSettings } from './executor-settings';
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import type { BatchRow } from './mock-batches';
-import { mappedValues, selectPrototypeChild, totalProducts, workflowTopology } from './executor-topology';
+import { mappedValues, mappingIssue, relayIssue, totalProducts, workflowTopology, withBatchOutputs } from './executor-topology';
+import { matchesRoute, type RelayRule } from '../../../../../openhandle/app/lib/route-rules';
+import { numberField } from '../../../../../openhandle/app/lib/relay-ports';
 
 type Input = { row: number; fields?: ResultRecord['values'] };
 type Stage = {
@@ -13,6 +16,8 @@ type Stage = {
   products: number;
   cost: number;
   received: number;
+  unmatched?: number;
+  unmatchedSamples?: { row: number; field: string; value: string | number | null }[];
   paused?: boolean;
   targetReached?: boolean;
   complete?: boolean;
@@ -22,6 +27,7 @@ type Stage = {
 };
 export type BranchRun = {
   stages: Stage[];
+  routing?: 'rules';
   admitted: number;
   cost: number;
   stop?: '目标达成' | '成本达限' | '取入达限' | '人工暂停' | '批次异常' | '人工结束';
@@ -66,6 +72,8 @@ function sync(executor: LocalExecutor, batches: BatchRow[], at: number) {
   const run = executor.branchRun!;
   const runtime = executor.runtime!;
   const { root } = workflowTopology(executor);
+  const requiresAction = run.stop === '成本达限' || run.stop === '取入达限' || run.stop === '批次异常';
+  runtime.urgent = runtime.state === 'paused' && requiresAction && executorSettings(executor.settings).urgentReminder;
   batches.forEach((batch, i) => {
     const stage = run.stages[i];
     if (batch.finish) return;
@@ -73,11 +81,11 @@ function sync(executor: LocalExecutor, batches: BatchRow[], at: number) {
     batch.progress = stage.complete ? 100 : batch.total > 0 ? Math.round(stage.processed * 100 / batch.total) : 0;
     batch.status = stage.complete ? '已完成' :
       (run.stopping || stage.paused || stage.targetReached) && stage.dispatched.length ? '收尾中' :
-      runtime.state === 'ended' ? '已结束' :
+      runtime.state === 'ended' || (runtime.state === 'completed' && !stage.targetReached) ? '已结束' :
       runtime.state === 'paused' || stage.paused || stage.targetReached ? '已暂停' :
       i !== root && !batch.inputResource ? '初始化' : '运行中';
     batch.nodes.forEach(node => {
-      node.status = stage.complete ? '已完成' : batch.status === '已暂停' ? '已暂停' : stage.dispatched.length ? '处理中' : '待处理';
+      node.status = stage.complete ? '已完成' : batch.status === '已暂停' || batch.status === '已结束' ? '已暂停' : stage.dispatched.length ? '处理中' : '待处理';
       node.cost = '¥ -';
     });
     if (i === root || stage.processed) batch.updatedAt = new Date(at).toISOString();
@@ -90,7 +98,10 @@ export function applyBranchAction(workspace: LocalWorkspace, id: string, action:
   const runtime = executor.runtime!;
   const batches = batchesFor(next, executor);
   if (action === 'start') {
-    executor.branchRun = { admitted: 0, cost: 0, events: [], stages: executor.flows.map(() => ({ pending: [], dispatched: [], received: 0, processed: 0, products: 0, cost: 0 })) };
+    const effective = withBatchOutputs(executor, batches);
+    const issue = relayIssue(effective) ?? mappingIssue(effective);
+    if (issue) throw new Error(issue);
+    executor.branchRun = { routing: 'rules', admitted: 0, cost: 0, events: [], stages: executor.flows.map(() => ({ pending: [], dispatched: [], received: 0, processed: 0, products: 0, cost: 0, unmatched: 0 })) };
     runtime.started = true;
     runtime.state = 'running';
   } else if (action === 'resume') {
@@ -127,6 +138,53 @@ function stepSize(executor: LocalExecutor) {
   if (executor.phase3Demo === 'total') return 25;
   if (executor.phase3Demo) return 4;
   return 8;
+}
+
+// Synthetic upstream output is independent of the chosen conditions. Reversing
+// the conditions must route the very same records to different destinations.
+function simulatedOutput(executor: LocalExecutor, index: number, batch: BatchRow, { row, fields }: Input): ResultRecord['values'] {
+  const code = executor.phase3Demo === 'total' ? Number((row - 1) % 25 >= 4) : (row - 1) % 2;
+  const extension = ['csv', 'pdf', 'txt', 'epub'][(row - 1) % 4];
+  const output = (key: string) => {
+    if (fields && Object.hasOwn(fields, key)) return fields[key];
+    if (key === 'tos_path') return `tos://demo/phase3/${executor.id}/${batch.id}/${row}.mp4`;
+    if (key === 'route_code') return code;
+    if (key === 'review_flag') return String(code);
+    if (key === 'file_name') return `sample-${row}.${extension}`;
+    const definition = executor.flows[index].outputDefinitions?.find(field => field.name === key);
+    if (definition && numberField(definition.type)) return code;
+    return `模拟结果 ${row}`;
+  };
+  const declared = Object.fromEntries((batch.outputFields ?? []).map(key => [key, output(key)]));
+  return { ...fields, ...declared, source_rowkey: executor.inputRowKeys?.[row - 1] ?? String(row) };
+}
+
+type Exit = { index: number; rule?: RelayRule };
+function dispatchResult(executor: LocalExecutor, index: number, exits: Exit[], row: number, values: ResultRecord['values']) {
+  const run = executor.branchRun!, stage = run.stages[index];
+  if (!exits.length) {
+    stage.products++;
+    return;
+  }
+  let child: number | undefined;
+  if (exits.length === 1 && !exits[0].rule) child = exits[0].index;
+  else if (!run.routing && exits.every(exit => !exit.rule)) {
+    // An already-started pre-rules demo must finish using its original allocation.
+    const slot = executor.phase3Demo === 'total' && exits.length === 2
+      ? Number((row - 1) % 25 >= 4) : (row - 1) % exits.length;
+    child = exits[slot].index;
+  } else {
+    child = exits.find(({ rule }) => rule && matchesRoute(rule, values[rule.field]))?.index;
+  }
+  if (child === undefined) {
+    stage.unmatched = (stage.unmatched ?? 0) + 1;
+    const samples = stage.unmatchedSamples ??= [];
+    const field = exits[0].rule?.field ?? '';
+    if (samples.length < 3) samples.push({ row, field, value: values[field] ?? null });
+    return;
+  }
+  run.stages[child].pending.push({ row, fields: mappedValues(executor, child, values) });
+  run.stages[child].received++;
 }
 
 function observeSpeed(executor: LocalExecutor, index: number, handled: number, elapsed: number, at: number) {
@@ -180,6 +238,9 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
   const run = executor.branchRun!, runtime = executor.runtime!;
   const batches = batchesFor(next, executor);
   const { root, children, parents, terminals } = workflowTopology(executor);
+  // The topology keeps outgoing links in publication order, independently of the card order.
+  const rules = new Map(executor.links?.map(link => [link.to, link.relay]));
+  const exits = children.map(indices => indices.map(index => ({ index, rule: rules.get(executor.flows[index].id) })));
   const stream = executor.runMode === 'stream';
   const size = stepSize(executor);
   const rootCount = executor.inputCount ?? 0;
@@ -200,7 +261,7 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
     let processed = 0;
     for (const input of handled) {
       processed++;
-      const { row, fields } = input;
+      const { row } = input;
       const price = stageCost[index % stageCost.length];
       run.cost += price;
       stage.cost += price;
@@ -209,19 +270,11 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
         batch.failed++;
         (batch.failureDetails ??= []).push({ nodeSeq: -1, rowkey: String(row), errorCode: 'DEMO_PROCESSING_FAILURE', message: '模拟工序失败' });
       } else {
-        const path = `tos://demo/phase3/${executor.id}/${batch.id}/${row}.mp4`;
-        const declared = Object.fromEntries((batch.outputFields ?? []).map(key => [key, key === 'tos_path' ? path : `模拟结果 ${row}`]));
-        const values = { ...fields, ...declared, source_rowkey: String(row) };
+        const values = simulatedOutput(executor, index, batch, input);
         const result = { id: `${batch.id}:${row}`, batchId: batch.id, inputOrder: row, completedAt: at, values };
         (batch.results ??= []).push(result);
         batch.success++;
-        if (!children[index].length) stage.products++;
-        const child = executor.phase3Demo === 'total' && index === root && children[index].length === 2
-          ? children[index][(row - 1) % 25 < 4 ? 0 : 1] : selectPrototypeChild(children[index], row);
-        if (child !== undefined) {
-          run.stages[child].pending.push({ row, fields: mappedValues(executor, child, result.values) });
-          run.stages[child].received++;
-        }
+        dispatchResult(executor, index, exits[index], row, values);
       }
       updateStop(executor, at);
       if (stream && (run.stopping || stage.targetReached)) {
@@ -253,11 +306,14 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
     if (allTargetsReached || stage.paused || stage.targetReached || stage.complete || stage.dispatched.length) continue;
     const parent = parents[index];
     const upstreamComplete = parent === undefined ? run.admitted >= rootCount : run.stages[parent].complete;
-    if (parent === undefined && !upstreamComplete) {
-      const count = Math.min(size, rootCount - run.admitted);
-      for (let n = 0; n < count; n++) stage.dispatched.push({ row: ++run.admitted });
-    } else if (stage.pending.length && (stream || upstreamComplete)) {
+    if (stage.pending.length && (stream || upstreamComplete)) {
       stage.dispatched = stage.pending.splice(0, size);
+    } else if (parent === undefined && !upstreamComplete) {
+      // A stream can pause between scheduling and processing. Resume queued rows
+      // before admitting new ones, and never cross the intake cap in one step.
+      const cap = stream ? executor.streamPolicy?.inputLimit ?? rootCount : rootCount;
+      const count = Math.min(size, Math.min(rootCount, cap) - run.admitted);
+      for (let n = 0; n < count; n++) stage.dispatched.push({ row: ++run.admitted });
     } else if (!stage.pending.length && upstreamComplete) {
       stage.complete = true;
       if (parent !== undefined) batches[index].total = stage.received;
