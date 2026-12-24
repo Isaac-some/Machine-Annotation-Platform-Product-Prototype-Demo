@@ -19,3 +19,13 @@
 .hawk-split-composer li>div{flex:1;min-width:0;display:grid;gap:6px}.hawk-split-composer li .ant-typography{font-size:12px;overflow-wrap:anywhere}
 .hawk-split-composer details{font-size:12px;color:#8c8c8c}.hawk-split-composer summary{cursor:pointer}.hawk-split-composer details textarea{margin-top:6px}
 @media(max-width:680px){.hawk-composer-columns{grid-template-columns:minmax(0,1fr)}.hawk-executor-composer .ant-modal-content{padding:16px}}
+
+.hawk-composer-graph-layout { display: flex; align-items: flex-start; min-width: 0; min-height: 0; overflow-y: auto; }
+.hawk-composer-graph-rail { flex: none; }
+.hawk-composer-graph-layout .hawk-composer-selection { overflow: visible; }
+.hawk-composer-flow { display: grid; grid-template-columns: 24px minmax(0,1fr); column-gap: 10px; align-items: center; height: 96px; padding: 8px 10px; border: 1px solid #d9e7fb; border-radius: 8px; background: #fff; }
+.hawk-composer-flow-copy { min-width: 0; }
+.hawk-composer-flow-copy .ant-typography { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hawk-composer-flow > .ant-space { grid-column: 1 / -1; justify-self: end; }
+.hawk-composer-flow.is-selected { outline: 2px solid #7c22f44d; outline-offset: -2px; }
+.hawk-composer-relation { display: grid; gap: 8px; padding-top: 12px; }

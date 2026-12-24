@@ -26,7 +26,7 @@ type NoticeLink = { label: string; href: string };
 type NoticeTarget =
   | { scope: 'platform'; links?: NoticeLink[] }
   | { scope: 'project'; projectId: number }
-  | { scope: 'batch'; projectId: number; batchId: number; panel?: 'issue' };
+  | { scope: 'batch'; projectId: number; batchId: number; panel?: 'issue' | 'throughput' | 'branch-config' };
 type Notice = NoticeTarget & { id: string; title: string; recipients: AccountId[]; at: number; detail: string; exportId?: string; status?: string };
 export type StoredNotice = Notice & { context: string; batchCreatedAt?: string; executorId?: string };
 type VisibleNotice = { notice: StoredNotice; links: NoticeLink[]; unavailable?: string };
@@ -109,7 +109,13 @@ function batchNotices(workspace: LocalWorkspace): Notice[] {
         status: exportStatus(job),
       } satisfies Notice];
     });
-    return [...alarms, ...failedExports];
+    const executor = workspace.executors.find(item => item.id === batch.executorId);
+    const index = executor?.runtime?.batchIds.indexOf(batch.id);
+    const branchNotices = (executor?.branchRun?.events ?? []).filter(event => event.stage === index).map(event => ({
+      ...target, id: `executor-${batch.id}-${event.id}`, recipients: [owner ?? DEFAULT_ACCOUNT], at: event.at,
+      panel: event.panel, title: event.title, detail: event.detail,
+    } satisfies Notice));
+    return [...alarms, ...failedExports, ...branchNotices];
   });
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CopyOutlined } from '@ant-design/icons';
 import { Button, Drawer, Empty, Input, InputNumber, Slider, Space, Tabs, Tag, Tooltip, message } from 'antd';
 import operators from '../../../../../openhandle/app/data/operators.json';
@@ -249,10 +249,11 @@ export function BatchNodeConfigDrawer({ node, settings, editable, demo, onSave, 
   </Drawer>;
 }
 
-export function NodeThroughputDrawer({ batch, demo, longDemo, onSave, onClose }: {
+export function NodeThroughputDrawer({ batch, demo, longDemo, overview, onSave, onClose }: {
   batch: BatchRow;
   demo: boolean;
   longDemo: boolean;
+  overview?: ReactNode;
   onSave: (settings: Record<number, NodeSpeedConfig>) => boolean;
   onClose: () => void;
 }) {
@@ -295,6 +296,7 @@ export function NodeThroughputDrawer({ batch, demo, longDemo, onSave, onClose }:
       <Space><Button onClick={onClose}>关闭</Button><Button type="primary" disabled={!editable || !changed || invalid}
         onClick={() => { if (onSave(draft)) onClose(); }}>应用配置</Button></Space>
     </div>}>
+    {overview}
     {!nodes.length ? <Empty description="此批次暂无节点快照" /> : <>
       <div className="hawk-throughput-heading"><div><strong>算子吞吐量</strong><p>最近 1 分钟完成条数，按节点顺序排列</p></div>{demo && <Tag>演示数据</Tag>}</div>
       {demo ? <ThroughputChart nodes={nodes} active={active} onSelect={selectFromChart} rowId={rowId} /> :

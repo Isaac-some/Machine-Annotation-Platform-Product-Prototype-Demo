@@ -48,7 +48,7 @@ function EditorInner() {
   const flow = assignProject ? undefined : workspace.groups.flatMap(group => group.drafts).find(item => item.id === draft);
   const projectId = assignProject ? undefined : draftProjectId(workspace, draft);
   const project = workspace.projects.find(project => project.id === projectId);
-  const query = new URLSearchParams({ prototype: 'phase2', profile: 'trial', draft, title: flow?.name ?? (seed ? seed.name + '工作流' : '新建工作流'), project: project?.name ?? '', projectId: projectId === undefined ? '' : String(projectId) });
+  const query = new URLSearchParams({ prototype: 'phase2', profile: 'trial', draft, title: flow?.name ?? (draft === 'phase3-relay' ? '分支配置演示' : seed ? seed.name + '工作流' : '新建工作流'), project: project?.name ?? '', projectId: projectId === undefined ? '' : String(projectId) });
   if (fromMap && !flow && seed) query.set('seedOperator', seed.id);
   if (demo === 'search') query.set('operatorSearch', '1');
   if (params.get('trial')) query.set('trial', params.get('trial')!);

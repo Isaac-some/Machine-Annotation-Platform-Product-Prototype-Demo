@@ -117,7 +117,7 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
     </Card>
     {downloadOpen && downloadRows.length > 0 && <BatchDownloadDrawer rows={downloadRows} onClose={() => setDownloadOpen(false)} />}
     <ProjectEditDialog project={project} open={editOpen} onClose={() => setEditOpen(false)} />
-    <ExecutorComposer open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
+    <ExecutorComposer templates={workspace.executorTemplates?.filter(template => template.projectId === projectId)} open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
     <BatchCreateDialog key={cloneSource?.id ?? "create"} demo={panel === 'create'} existingFlowDemo={panel === 'existing-batch'} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
     <CostDialog project={project} batch={costBatch} open={costOpen} onClose={() => setCostOpen(false)} />
     <ResourceDialogs projectId={projectId} open={resourceOpen} historyOpen={historyOpen} onClose={() => setResourceOpen(false)} onHistoryClose={() => setHistoryOpen(false)} />

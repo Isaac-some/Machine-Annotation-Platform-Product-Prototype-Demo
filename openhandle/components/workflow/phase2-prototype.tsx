@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  createNode, DEFAULT_STAGE_CONCURRENCY, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules, isRateField,
+  createNode, DEFAULT_STAGE_CONCURRENCY, fieldsCompatible, fieldsExactlyMatch, getOperator, getOperatorRoutes, getConditionRules, isRateField, routeRelayId, routeRelayInput,
   type FieldDirection, type FieldMapping, type FieldRow, type OperatorField,
   type WorkflowNodeData, type WorkflowConfigValue,
 } from "@/app/lib/workflow";
@@ -60,6 +60,7 @@ import { candidates, flowSource, understandingIds } from "./capability-catalog";
 import { canUseCapability, selectCapabilityVersion, type Capability as Candidate, type SearchMode } from "./capability-search";
 import { buildFlowDraft, type DraftOrigin } from "./flow-draft";
 import { CAPABILITY_DRAG_MIME, resolveCapabilityDrop } from "./capability-drag";
+import { RouteRelayInspector, relaySupportsField } from "./route-relay-inspector";
 import "./phase2-prototype.css";
 
 type PhaseData = WorkflowNodeData & {
@@ -69,13 +70,14 @@ type PhaseData = WorkflowNodeData & {
   readOnly?: boolean;
   issue?: string;
   sourcePreview?: boolean; ignored?: boolean; handoffNeighbor?: boolean;
+  relayTargets?: Record<string, string>;
   handoffInputs?: { edgeId: string; sourceLabel: string; status: string; open: () => void }[];
   onAdd?: (id: string) => void;
   onReference?: (id: string) => void;
   onExpand?: (id: string) => void;
 };
 type PhaseNode = Node<PhaseData, "phase2" | "phase2group">;
-type PhaseEdge = Edge<{ onInsert?: (id: string) => void; mappingFields?: { key: string; label: string }[]; onMap?: (field: string) => void; trialHandoff?: TrialHandoffConfig }, "phase2">;
+type PhaseEdge = Edge<{ onInsert?: (id: string) => void; mappingFields?: { key: string; label: string }[]; onMap?: (field: string) => void; trialHandoff?: TrialHandoffConfig; route?: string }, "phase2">;
 type Issue = { nodeId: string; edgeId?: string; field?: string; primaryKey?: boolean; message: string };
 type Run = TrialRetention & {
   id: string; sequence?: number; scope?: string; groupIndex?: number; failures: Issue[]; sample: TrialSample; records: Record<string, NodeTrialRecord>;
@@ -133,6 +135,27 @@ function outputShape(data: PhaseData): OutputShapeField[] {
   } catch { /* Keep the sample structure visible if an old draft has no structure yet. */ }
   return clone(defaultOutputShape);
 }
+function relayExample(): Snapshot {
+  const start = makeNode("control.start", "start", 40, 220, { label: "开始" });
+  start.data.config["工作流输入字段"] = JSON.stringify([
+    { key: "route_code", type: "Int", cardinality: "one", semanticType: "route.value" },
+    { key: "review_flag", type: "String", cardinality: "one", semanticType: "route.value" },
+  ]);
+  const relay = makeNode(routeRelayId, "relay", 260, 220, {
+    mappings: { [routeRelayInput]: { sourceType: "upstream", sourceNodeId: "start", sourceField: "route_code" } },
+  });
+  const normal = makeNode("control.result", "normal", 510, 145, { label: "正常处理" });
+  const review = makeNode("control.result", "review", 510, 295, { label: "人工复核" });
+  return {
+    nodes: [start, relay, normal, review],
+    edges: [
+      makeEdge(start.id, relay.id),
+      makeEdge(relay.id, normal.id, { sourceHandle: "0" }),
+      makeEdge(relay.id, review.id, { sourceHandle: "1" }),
+    ],
+  };
+}
+
 function declaredOutputs(data: PhaseData) {
   const flow = getFlow(data);
   return configuredFields(data, "outputs", flow?.nodes.at(-1)?.operatorId);
@@ -258,6 +281,23 @@ function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[
     if (["control.condition", "control.filter"].includes(n.data.operatorId)) {
       getOperatorRoutes(n.data.operatorId, n.data.config).forEach((r) => { if (!edges.some((e) => e.source === n.id && e.sourceHandle === r.id)) issues.push({ nodeId: n.id, message: `${r.label} 出口尚未连接` }); });
     }
+    if (n.data.operatorId === routeRelayId) {
+      const binding = n.data.mappings[routeRelayInput];
+      const source = upstream.find(node => node.id === binding?.sourceNodeId);
+      if (binding?.sourceType !== "upstream" || !source ||
+          !availableOutputFields(source.id, nodes, edges).some(field => field.key === binding.sourceField && relaySupportsField(field))) {
+        issues.push({ nodeId: n.id, field: routeRelayInput, message: "请选择有效的上游数字或文本字段" });
+      }
+      const outgoing = edges.filter(edge => edge.source === n.id);
+      for (const port of getOperatorRoutes(routeRelayId)) {
+        if (outgoing.filter(edge => edge.sourceHandle === port.id).length !== 1) {
+          issues.push({ nodeId: n.id, message: `出口 ${port.label} 需要连接一个下游节点` });
+        }
+      }
+      if (outgoing.some(edge => edge.sourceHandle !== "0" && edge.sourceHandle !== "1")) {
+        issues.push({ nodeId: n.id, message: "请从 0 或 1 出口重新接线" });
+      }
+    }
     if (n.data.operatorId === "phase2.merge") {
       const incoming = edges.filter((edge) => edge.target === n.id);
       const left = incoming[0] ? availableOutputFields(incoming[0].source, nodes, edges) : [];
@@ -306,9 +346,10 @@ function nodeGlyphIcon(data: PhaseData): NodeReferenceIcon {
 function NodeGlyph({ data }: { data: PhaseData }) { return <NodeReferenceGlyph icon={nodeGlyphIcon(data)} size={30} />; }
 
 function CompactNode({ id, data, selected }: NodeProps<PhaseNode>) {
+  const relay = data.operatorId === routeRelayId;
   const terminal = data.operatorId === "control.start" || data.kind === "result";
   const branches = data.operatorId === "phase2.ratio" ? Array.from({ length: Number(data.config["分支数"] ?? 2) }, (_, i) => ({ id: `branch-${i}`, label: `${data.config[`分支${i + 1}比例`] ?? 0}%` })) : getOperatorRoutes(data.operatorId, data.config);
-  return <div className={`p2-node ${selected ? "is-selected" : ""} ${terminal ? "is-terminal" : ""} ${data.flowId ? "is-flow" : ""} ${data.issue ? "is-error" : ""} ${data.sourcePreview ? "is-source-preview" : ""} ${data.handoffNeighbor ? "is-handoff-neighbor" : ""}`}>
+  return <div className={`p2-node ${selected ? "is-selected" : ""} ${terminal ? "is-terminal" : ""} ${relay ? "is-route-relay" : ""} ${data.flowId ? "is-flow" : ""} ${data.issue ? "is-error" : ""} ${data.sourcePreview ? "is-source-preview" : ""} ${data.handoffNeighbor ? "is-handoff-neighbor" : ""}`}>
     {!!data.handoffInputs?.length && <div className="p2-node-handoffs">{data.handoffInputs.map(({ edgeId, sourceLabel, status, open }) => {
       const description = `输入接续 · ${sourceLabel} → ${data.label} · ${status}`;
       return <button key={edgeId} type="button" className={`p2-node-handoff nodrag nopan ${status === "已配置" ? "is-configured" : ""}`} aria-label={description} title={description} onClick={(event) => { event.stopPropagation(); open(); }}>
@@ -325,11 +366,21 @@ function CompactNode({ id, data, selected }: NodeProps<PhaseNode>) {
       {!data.issue && data.runState === "succeeded" && <span className="p2-node-status success"><CheckCircle2 size={14} /></span>}
       {data.runState === "running" && <span className="p2-node-status"><LoaderCircle size={14} className="p2-spin" /></span>}
       {data.kind !== "result" && branches.length === 0 && <Handle type="source" position={Position.Right} className="p2-handle" />}
-      {branches.map((b, i) => <div key={b.id} className="p2-branch-port" style={{ top: `${(i + 1) / (branches.length + 1) * 100}%` }}><span>{b.label}</span><Handle type="source" id={b.id} position={Position.Right} className="p2-handle" style={{ top: "50%" }} /></div>)}
+      {branches.map((branch, index) => <div key={branch.id} className="p2-branch-port"
+        style={{ top: `${(index + 1) / (branches.length + 1) * 100}%` }}>
+        <span>{branch.label}</span>
+        <Handle type="source" id={branch.id} position={Position.Right} className="p2-handle"
+          aria-label={relay ? `出口 ${branch.label}` : undefined} tabIndex={relay ? 0 : undefined}
+          aria-describedby={relay ? `${id}-route-${branch.id}` : undefined} style={{ top: "50%" }} />
+        {relay && <small className="p2-relay-port-tooltip" id={`${id}-route-${branch.id}`}>
+          <strong>{data.relayTargets?.[branch.id] ?? "待连接"}</strong>
+          {data.mappings[routeRelayInput]?.sourceField ?? "读取字段"} = {branch.label}
+        </small>}
+      </div>)}
     </div>
     {data.sourcePreview && <span className="p2-source-guide">正在选择此节点的输出</span>}
     <div className="p2-node-label">{data.label}{data.ignored && <span className="p2-ignored-badge">忽略</span>}</div>
-    <div className="p2-node-sub">{data.flowId ? `Flow · ${getFlow(data)?.nodes.length} 步骤 · ${data.flowVersion}` : data.purpose ? modelNames[data.operatorId] : terminal ? data.operatorId === "control.start" ? "工作流输入" : "工作流输出" : data.operatorId}</div>
+    <div className="p2-node-sub">{data.flowId ? `Flow · ${getFlow(data)?.nodes.length} 步骤 · ${data.flowVersion}` : data.purpose ? modelNames[data.operatorId] : terminal ? data.operatorId === "control.start" ? "工作流输入" : "工作流输出" : relay ? data.mappings[routeRelayInput]?.sourceField || "待读取上游字段" : data.operatorId}</div>
     {data.kind !== "result" && branches.length === 0 && !data.readOnly && <button className="p2-node-plus nodrag nopan" aria-label={`在${data.label}后添加节点`} onClick={(e) => { e.stopPropagation(); data.onAdd?.(id); }}><Plus size={14} /></button>}
     {data.flowId && <button className="p2-flow-expand nodrag nopan" onClick={(e) => { e.stopPropagation(); data.onExpand?.(id); }}><ChevronDown size={12} />展开步骤</button>}
   </div>;
@@ -340,7 +391,8 @@ function GroupNode({ id, data }: NodeProps<PhaseNode>) {
 function InsertEdge(props: EdgeProps<PhaseEdge>) {
   const [path, x, y] = getBezierPath(props);
   const mappingFields = props.data?.mappingFields ?? [];
-  return <><BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={{ stroke: props.selected ? "#168bff" : "#a5adb7", strokeWidth: props.selected ? 2 : 1.7 }} /><EdgeLabelRenderer>
+  const route = props.data?.route;
+  return <><BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={{ stroke: props.selected ? "#168bff" : route !== undefined ? "#7d89c9" : "#a5adb7", strokeWidth: props.selected ? 2 : 1.7 }} /><EdgeLabelRenderer>
     {mappingFields.length ? <button className="p2-edge-mapping nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${x}px,${y - 27}px)` }} title={mappingFields.map((field) => field.label).join("\n")} aria-label={`字段映射 · ${mappingFields.length} 项，点击查看第一项`} onClick={(event) => { event.stopPropagation(); props.data?.onMap?.(mappingFields[0].key); }}><GitBranch size={12} />字段映射 · {mappingFields.length}</button> : null}
     {props.data?.onInsert && <button className={`p2-edge-plus nodrag nopan ${props.selected ? "selected" : ""}`} tabIndex={props.selected ? 0 : -1} aria-hidden={!props.selected} style={{ transform: `translate(-50%, -50%) translate(${x}px,${y}px)` }} aria-label="在线路中插入节点" onClick={(event) => { event.stopPropagation(); props.data?.onInsert?.(props.id); }}><Plus size={12} /></button>}
   </EdgeLabelRenderer></>;
@@ -415,6 +467,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
         }
       } catch { /* Fresh local drafts use the reference graph. */ }
     }
+    if (lean && entry.id === "phase3-relay") return relayExample();
     if (lean && entry.id !== 'p-101') {
       const start = makeNode('control.start', 'start', 60, 180, { label: '开始' });
       start.data.config['工作流输入字段'] = '[]';
@@ -431,14 +484,15 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   });
   const [nodes, setNodes, onNodesChange] = useNodesState<PhaseNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<PhaseEdge>(initial.edges);
-  const [selectedId, setSelectedId] = useState<string | null>(initial.nodes.find(node => node.id === 'ai')?.id ?? null);
-  const [draft, setDraft] = useState<PhaseData | null>(initial.nodes.find(node => node.id === 'ai') ? clone(initial.nodes.find(node => node.id === 'ai')!.data) : null);
+  const initialSelection = initial.nodes.find(node => node.id === (entry.id === "phase3-relay" ? "relay" : "ai"));
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelection?.id ?? null);
+  const [draft, setDraft] = useState<PhaseData | null>(() => initialSelection ? clone(initialSelection.data) : null);
   const [draftChanged, setDraftChanged] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<{ id: string | null; edgeId?: string } | null>(null);
   const [library, setLibrary] = useState(() => new URLSearchParams(window.location.search).has('operatorSearch'));
   const [libraryQuery, setLibraryQuery] = useState(() => new URLSearchParams(window.location.search).has('operatorSearch') ? PREVIEW_OPERATOR : '');
   const [libraryMode, setLibraryMode] = useState<SearchMode>("operator");
-  const profileCandidates = useMemo(() => lean ? candidates.filter(candidate => new Set([PREVIEW_OPERATOR, DEMO_FLOW, 'purpose.understanding', 'demo.ai-platform.deepseek', 'demo.ai-platform.qwen_tmp1', 'purpose.generation', 'demo.tos.list', 'demo.csv.expand', 'demo.vod.upload.tos', 'demo.vod.video.get', 'demo.tos.sign', 'demo.image.resize', 'demo.expr.check', 'demo.exif.get', 'demo.tos.compress.360p', 'demo.vod.frame.extract', 'control.rowkey', 'control.result', 'flow.video-labeling-demo', 'flow.video-preview']).has(candidate.id) || (candidate.operatorId && getOperator(candidate.operatorId)?.kind === "handler")) : candidates, [lean]);
+  const profileCandidates = useMemo(() => lean ? candidates.filter(candidate => new Set([PREVIEW_OPERATOR, DEMO_FLOW, 'purpose.understanding', 'demo.ai-platform.deepseek', 'demo.ai-platform.qwen_tmp1', 'purpose.generation', 'demo.tos.list', 'demo.csv.expand', 'demo.vod.upload.tos', 'demo.vod.video.get', 'demo.tos.sign', 'demo.image.resize', 'demo.expr.check', 'demo.exif.get', 'demo.tos.compress.360p', 'demo.vod.frame.extract', 'control.rowkey', 'control.result', routeRelayId, 'flow.video-labeling-demo', 'flow.video-preview']).has(candidate.id) || (candidate.operatorId && getOperator(candidate.operatorId)?.kind === "handler")) : candidates, [lean]);
   const localCandidates = useListedLocalCandidates();
   const operatorMap = useOperatorMap();
   const activeCandidates = useMemo(() => [...profileCandidates, ...(lean ? localCandidates : [])].flatMap(candidate => {
@@ -709,8 +763,13 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     const node: PhaseNode = c.flow ? { id, type: "phase2", position: pos, data: { operatorId: c.id, label: c.name, kind: "flow", flowId: c.id, flowVersion: c.flow.version, source: c.source, config: {}, mappings: {}, validationCount: 0 } } : makeNode(c.operatorId ?? c.id, id, pos.x, pos.y, { ...(c.purpose ? { purpose: c.purpose, label: c.name } : {}) });
     // Insertion changes explicit edges; it never silently guesses field mappings.
     const nextNodes = [...nodes.map((n) => !dropPosition && targetNode && n.position.x >= targetNode.position.x && !n.parentId ? { ...n, position: { ...n.position, x: n.position.x + 210 } } : n), node];
-    const nextEdges = currentEdge ? [...edges.filter((e) => e.id !== currentEdge.id), makeEdge(currentEdge.source, id, { sourceHandle: currentEdge.sourceHandle }), makeEdge(id, currentEdge.target, { targetHandle: currentEdge.targetHandle })] : sourceNode ? [...edges, makeEdge(sourceNode.id, id)] : edges;
-    setNodes(nextNodes); setEdges(nextEdges); changed(); setNotice("节点已添加；请检查输入来源。可撤销添加与接线。");
+    const isRelay = node.data.operatorId === routeRelayId;
+    const nextEdges = currentEdge ? [
+      ...edges.filter((edge) => edge.id !== currentEdge.id),
+      makeEdge(currentEdge.source, id, { sourceHandle: currentEdge.sourceHandle }),
+      ...(isRelay ? [] : [makeEdge(id, currentEdge.target, { targetHandle: currentEdge.targetHandle })]),
+    ] : sourceNode ? [...edges, makeEdge(sourceNode.id, id)] : edges;
+    setNodes(nextNodes); setEdges(nextEdges); changed(); setNotice(isRelay ? "分支中继已添加，请选择读取字段，并从 0 和 1 出口接线。" : "节点已添加；请检查输入来源。可撤销添加与接线。");
     if (!dropPosition) {
       choose(id, nextNodes); setLibrary(false);
       window.setTimeout(() => setCenter(pos.x + 80, pos.y + 55, { zoom: Math.min(getZoom(), 1), duration: 220 }), 80);
@@ -753,6 +812,13 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     if (edges.some((e) => e.source === connection.source && e.target === connection.target && e.sourceHandle === connection.sourceHandle)) return;
     const sourceNode = nodes.find((node) => node.id === connection.source);
     const targetNode = nodes.find((node) => node.id === connection.target);
+    if (sourceNode?.data.operatorId === routeRelayId) {
+      if (connection.sourceHandle !== "0" && connection.sourceHandle !== "1") return;
+      if (edges.some(edge => edge.source === sourceNode.id && edge.sourceHandle === connection.sourceHandle)) {
+        setNotice(`出口 ${connection.sourceHandle} 已有连线，请先删除原连线。`);
+        return;
+      }
+    }
     const exactFields = sourceNode && targetNode ? availableOutputFields(sourceNode.id, nodes, edges) : [];
     let autoMapped = false;
     const nextNodes = sourceNode && targetNode ? nodes.map((node) => {
@@ -821,6 +887,10 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     setDock(forTrial ? "setup" : "validation"); setLibrary(false); setExpandedDock(true); setThreeColumns(false); return true;
   };
   const launchSetup = () => {
+    if (nodes.some(node => node.data.operatorId === routeRelayId)) {
+      setNotice("请在分支中继的配置面板预览 0、1 和未命中。");
+      return;
+    }
     if (run?.phase === "running") { setViewedRunId(null); setDock("run"); setExpandedDock(true); return; }
     if (draftChanged) { setNotice("请先保存当前节点配置，再试跑"); return; }
     if (segments) { setTrialDecisionOpen(true); return; }
@@ -1119,6 +1189,10 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   };
   const openLocalPublish = (purpose?: 'trial') => {
     if (draftChanged) { setNotice('请先保存节点配置'); return; }
+    if (nodes.some(node => node.data.operatorId === routeRelayId)) {
+      setNotice("分支中继当前可保存草稿和预览路由，工作流发布待接入。");
+      return;
+    }
     const publishIssues = [...checkAvailability({ nodes }), ...getIssues(prepareGraphInputs(nodes, edges).nodes, edges, lean)];
     if (publishIssues.length) { setDock('validation'); setExpandedDock(true); setNotice(publishIssues[0].message); return; }
     if (saveLocalDraft()) { setPublishPurpose(purpose); setPublishOpen(true); }
@@ -1136,11 +1210,18 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     };
     handoffInputs.set(boundary.targetNodeId, [...(handoffInputs.get(boundary.targetNodeId) ?? []), input]);
   }
-  const keyedNodes = nodes.map((n) => ({ ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffInputs: handoffInputs.get(n.id), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onReference: n.id === selectedId ? referenceNode : undefined, onExpand: expandFlow } }));
+  const keyedNodes = nodes.map((n) => {
+    const relayTargets = n.data.operatorId === routeRelayId ? Object.fromEntries(edges
+      .filter(edge => edge.source === n.id && edge.sourceHandle)
+      .map(edge => [edge.sourceHandle!, nodes.find(node => node.id === edge.target)?.data.label ?? "待连接"])) : undefined;
+    return { ...n, className: trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId) ? 'p2-trial-ignored' : '', selected: n.id === selectedId, data: { ...n.data, relayTargets, ignored: Boolean(trialNodeIds && !trialNodeIds.has(n.id) && !['control.start', 'control.result'].includes(n.data.operatorId)), handoffInputs: handoffInputs.get(n.id), handoffNeighbor: Boolean(inspectedBoundary && [inspectedBoundary.sourceNodeId, inspectedBoundary.targetNodeId].includes(n.id)), sourcePreview: n.id === previewSource, issue: issues.find((i) => i.nodeId === n.id)?.message, onAdd: (id: string) => openLibrary({ source: id }), onReference: n.id === selectedId ? referenceNode : undefined, onExpand: expandFlow } };
+  });
   const keyedEdges = edges.map((e) => {
+    const source = nodes.find((node) => node.id === e.source);
     const target = nodes.find((node) => node.id === e.target);
+    const route = source?.data.operatorId === routeRelayId ? e.sourceHandle ?? undefined : undefined;
     const mappingFields = target && !lean ? Object.entries(target.data.mappings).filter(([, binding]) => binding.sourceType === "upstream" && binding.sourceNodeId === e.source).map(([key, binding]) => ({ key, label: `${nodes.find((node) => node.id === binding.sourceNodeId)?.data.label ?? "来源已失效"} · 输出字段 ${binding.sourceField} → 输入 ${key}` })) : [];
-    return { ...e, className: previewSource && e.source === previewSource && e.target === selectedId ? "p2-source-edge" : "", data: { ...e.data, mappingFields, onMap: (field: string) => focusNode(e.target, field), onInsert: target?.data.readOnly ? undefined : (id: string) => openLibrary({ edge: id }) } };
+    return { ...e, className: previewSource && e.source === previewSource && e.target === selectedId ? "p2-source-edge" : "", data: { ...e.data, route, mappingFields, onMap: (field: string) => focusNode(e.target, field), onInsert: target?.data.readOnly ? undefined : (id: string) => openLibrary({ edge: id }) } };
   });
 
   const renderConfigField = (f: { key: string; type: string; required?: boolean; constraints?: string }) => {
@@ -1152,6 +1233,25 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   };
   const renderInspector = (wide = false) => {
     if (!draft || !selectedId) return null;
+    if (draft.operatorId === routeRelayId) {
+      const sources = upstreamOf(selectedId, nodes, edges).flatMap(node =>
+        availableOutputFields(node.id, nodes, edges).filter(relaySupportsField).map(field => ({
+          nodeId: node.id, nodeName: node.data.label, field: field.key, type: field.type,
+        })),
+      );
+      const routes = getOperatorRoutes(routeRelayId).map(port => {
+        const edge = edges.find(link => link.source === selectedId && link.sourceHandle === port.id);
+        return { value: port.label, target: nodes.find(node => node.id === edge?.target)?.data.label };
+      });
+      return <RouteRelayInspector key={selectedId} nodeId={selectedId} sources={sources} routes={routes}
+        binding={draft.mappings[routeRelayInput]} dirty={draftChanged} readOnly={draft.readOnly}
+        onClose={() => requestChoose(null)} onSave={saveConfig} onChange={binding => updateDraft(data => {
+          const mappings = { ...data.mappings };
+          if (binding) mappings[routeRelayInput] = binding;
+          else delete mappings[routeRelayInput];
+          return { ...data, mappings };
+        })} />;
+    }
     const rateFields = op?.config.filter((field) => isRateField(field.key)) ?? [];
     const rateGroup = op?.kind === "handler" && <section className="p2-runtime">
       <h3>QPS / 并发</h3>

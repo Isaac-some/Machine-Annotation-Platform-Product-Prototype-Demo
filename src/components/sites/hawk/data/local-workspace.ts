@@ -13,6 +13,18 @@ import type { DeliveryMode, ExportJob } from './delivery';
 import type { StreamPolicy, StreamRun } from './executor-streaming';
 
 export interface LocalExecutor {
+  branchRun?: import('./executor-branch-run').BranchRun;
+  links?: import('./executor-topology').WorkflowLink[];
+  fieldMappings?: Record<string, Record<string, string>>;
+  branchTargets?: Record<string, number>;
+  totalTarget?: number;
+  branchUnitLimits?: Record<string, number>;
+  minimumCostSamples?: number;
+  referenceUnitCost?: number;
+  batchCostLimit?: number;
+  speedHistory?: Record<string, number[]>;
+  phase3Demo?: 'branch' | 'total' | 'batch' | 'speed' | 'no-history';
+  limitChanges?: { at: number; actor: string; previous: string; next: string }[];
   pmcBridge?: import('./pmc-bridge').PmcBridge;
   runMode?: 'batch' | 'stream';
   streamPolicy?: StreamPolicy;
@@ -41,7 +53,7 @@ export interface LocalExecutor {
     urgent?: boolean;
   };
 }
-export interface LocalWorkspace { noticeHistory?: StoredNotice[]; lastSimulationTick?: number; exportJobs?: ExportJob[]; trialRuns?: TrialInstance[]; groups: PipelineGroup[]; executors: LocalExecutor[]; projects: ProjectRow[]; batches: BatchRow[]; }
+export interface LocalWorkspace { executorTemplates?: import('./executor-topology').ExecutorTemplate[]; noticeHistory?: StoredNotice[]; lastSimulationTick?: number; exportJobs?: ExportJob[]; trialRuns?: TrialInstance[]; groups: PipelineGroup[]; executors: LocalExecutor[]; projects: ProjectRow[]; batches: BatchRow[]; }
 export const WORKSPACE_EVENT = 'hawk-workspace-change';
 export const WORKSPACE_ERROR_EVENT = 'hawk-workspace-storage-error';
 export const WORKSPACE_RESUME_EVENT = 'hawk-workspace-runtime-resume';

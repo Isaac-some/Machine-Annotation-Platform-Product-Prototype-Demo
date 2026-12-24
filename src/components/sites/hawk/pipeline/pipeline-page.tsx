@@ -23,6 +23,7 @@ import { DeleteOutlined, EditOutlined, PlusOutlined, RightOutlined, SearchOutlin
 import { type PipelineDraft } from "../data/mock-pipelines";
 import { ExecutorComposer, type ExecutorDraft } from "./executor-composer";
 import { saveExecutor, writeWorkspace, useWorkspace, readWorkspace } from '../data/local-workspace';
+import { workflowDescription } from '../data/executor-topology';
 import { groupProjectId } from '../data/workspace-projects';
 import { canViewProject } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
@@ -247,7 +248,7 @@ export function PipelinePage() {
             <div key={executor.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid #f5f5f5" }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <Typography.Text strong>{executor.name}</Typography.Text>
-                <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{executor.flows.map((flow) => flow.name).join(" → ")}</Typography.Text></div>
+                <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{workflowDescription(executor)}</Typography.Text></div>
               </div>
               <Button type="primary" ghost onClick={() => openExecutorEditor(executor)}>打开执行器工作台</Button>
             </div>

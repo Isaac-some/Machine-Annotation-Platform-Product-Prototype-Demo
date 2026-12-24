@@ -146,6 +146,9 @@ export interface ValidationIssue {
   fieldKey?: string;
 }
 
+export const routeRelayId = "control.route-relay";
+export const routeRelayInput = "route_value";
+
 const controlOperators: OperatorDefinition[] = [
   {
     id: "control.rowkey",
@@ -166,6 +169,14 @@ const controlOperators: OperatorDefinition[] = [
     description: "定义工作流的唯一入口，从这里进入第一条处理线路。",
     domains: ["control"], capabilities: ["start", "entry"], behavior: "source", cardinality: "1:N", executionPattern: "inline",
     inputs: [], config: [], outputs: [], risks: ["一个工作流只能有一个启动节点，且启动节点不能连接前序节点。"], kind: "control",
+  },
+  {
+    id: routeRelayId,
+    name: "分支中继",
+    description: "读取一个上游字段，值为 0 或 1 时分别进入对应出口。其他值记为未命中。",
+    domains: ["control"], capabilities: ["branch"], behavior: "route", cardinality: "1:1", executionPattern: "inline",
+    inputs: [{ key: routeRelayInput, type: "Any", required: true, semanticType: "route.value", cardinality: "one" }],
+    config: [], outputs: [], risks: [], kind: "control",
   },
   {
     id: "control.condition",
@@ -345,6 +356,7 @@ export interface OperatorRoute {
 }
 
 const operatorRoutes: Record<string, OperatorRoute[]> = {
+  [routeRelayId]: [{ id: "0", label: "0" }, { id: "1", label: "1" }],
   "control.condition": [
     { id: "if", label: "If" },
     { id: "else-if", label: "Else-if" },
