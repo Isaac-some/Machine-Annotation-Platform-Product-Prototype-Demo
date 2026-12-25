@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Button, Drawer, Alert } from 'antd';
+import { Button, Drawer, Alert, Modal, Space, Typography } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { publicAsset, useRouter } from '@/lib/demo-navigation';
 import { OPERATOR_DEMO_ENTRIES } from './data/operator-policy-demos';
@@ -16,6 +16,7 @@ import { useDemoAccount } from './message-center';
 
 export function DemoLauncher() {
   const [open, setOpen] = useState(false), [error, setError] = useState('');
+  const [groupOpen, setGroupOpen] = useState(false), [groupStep, setGroupStep] = useState(0);
   const query = useSearchParams(), router = useRouter(), pending = useRef('');
   const scene = query.get('demo'), workspace = useWorkspace();
   const account = useDemoAccount();
@@ -52,7 +53,13 @@ export function DemoLauncher() {
     }}>开始演示</Button>} />}
     {!open && <Button type="primary" shape="round" size="large" aria-label="打开演示抽屉" title="12.8 需求演示" icon={<PlayCircleOutlined />} style={{ position: 'fixed', left: 20, bottom: 20, height: 44, zIndex: 1100, boxShadow: '0 4px 16px #1677ff44' }} onClick={() => setOpen(true)}>12.8 需求演示</Button>}
     <Drawer title="演示与验收" placement="left" width={420} open={open} onClose={() => setOpen(false)}>
-      <h3 style={{ marginTop: 0 }}>12.8 更新 · 需求演示</h3>
+      <h3 style={{ marginTop: 0 }}>Diagnoser · 三种独立场景</h3>
+      <div style={{ display: 'grid', gap: 10 }}>
+        <Button block onClick={() => { setOpen(false); router.push('/hawk/project/batch/?id=234&batchId=5887&panel=failure'); }}>A · 明确执行报错 · 网页单次诊断</Button>
+        <Button block onClick={() => { setOpen(false); router.push('/hawk/project/batch/?id=234&batchId=5887&panel=alarm'); }}>B · 失败率触达阈值 · 飞书告警卡片</Button>
+        <Button block onClick={() => { setOpen(false); setGroupStep(0); setGroupOpen(true); }}>C · 人工发现异常 · 飞书话题提问</Button>
+      </div>
+      <h3 style={{ marginTop: 26 }}>12.8 更新 · 需求演示</h3>
       <div style={{ display: 'grid', gap: 12 }}>{OPERATOR_DEMO_ENTRIES.map(entry => <div key={entry.path}>
         <Button block href={publicAsset(entry.path)}>{entry.title}</Button>
         <p style={{ color: '#64748b', margin: '5px 0 0', fontSize: 12 }}>{entry.description}</p>
@@ -67,5 +74,20 @@ export function DemoLauncher() {
       <div style={{ display: 'grid', gap: 12 }}>{DEMO_ENTRIES.map(e => <div key={e.key}><Button block onClick={() => { setOpen(false); router.push(e.path); }}>{e.title}</Button><p style={{ color: '#64748b', margin: '5px 0 0', fontSize: 12 }}>{e.description}</p></div>)}</div>
       {executor?.stream && <><hr /><ExecutorSourceControls executor={executor} /></>}
     </Drawer>
+    <Modal title="AIGC 工具反馈群 · 话题演示" open={groupOpen} onCancel={() => setGroupOpen(false)} width={560} footer={null}>
+      <Typography.Text type="secondary">人工发现最后几条迟迟未完成，系统未产生明确报错或告警。以下为合成群聊示例。</Typography.Text>
+      <div style={{display:'grid',gap:12,margin:'16px 0'}}>
+        {groupStep >= 1 && <div style={{background:'#eff6ff',padding:12,borderRadius:8}}><strong>项目经理　@Diagnoser</strong><p>最后几条怎么一直没动？</p><div style={{background:'#fff',border:'1px solid #d9e4f5',padding:10,borderRadius:6}}><strong>批次进度截图（示意）</strong><p style={{margin:'6px 0'}}>14:20　完成 437 条　剩余 3 条</p><p style={{margin:0}}>14:30　完成 437 条　剩余 3 条</p></div></div>}
+        {groupStep >= 1 && <div style={{background:'#f4f5f6',padding:12,borderRadius:8}}><strong>Diagnoser</strong><p style={{marginBottom:0}}>截图只能确认这两个时点没有新增完成。请发一下批次号或详情链接，我才能核对这 3 条的执行记录。</p></div>}
+        {groupStep >= 2 && <><div style={{background:'#eff6ff',padding:12,borderRadius:8}}><strong>项目经理　@Diagnoser</strong><p style={{marginBottom:0}}>批次 5765，第 2 次执行。</p></div><div style={{background:'#f4f5f6',padding:12,borderRadius:8}}><strong>Diagnoser</strong><p style={{marginBottom:0}}>模拟查询显示，两条在转码，一条在等待资源。两条文件分别为 103 GB、106 GB，大小本身不能证明处理慢；请核对实际处理耗时和本任务获得的 GPU。公共池有排队也不能证明这条任务在排队。</p></div></>}
+        {groupStep >= 3 && <><div style={{background:'#eff6ff',padding:12,borderRadius:8}}><strong>项目经理　@Diagnoser</strong><p style={{marginBottom:0}}>现在还需要研发吗？</p></div><div style={{background:'#f4f5f6',padding:12,borderRadius:8}}><strong>Diagnoser</strong><p style={{marginBottom:0}}>若任务仍持续处理并有进度，可继续观察。若已超出正常耗时、等待记录异常，平台研发核对调度与实际 GPU 分配；若资源已正常但算子异常，交付研发核对算子执行。以对应节点恢复产出作为验证。</p></div></>}
+      </div>
+      <Space wrap>
+        {groupStep < 1 && <Button type="primary" onClick={() => setGroupStep(1)}>发送示意截图并 @Diagnoser</Button>}
+        {groupStep === 1 && <Button type="primary" onClick={() => setGroupStep(2)}>补充批次号并 @Diagnoser</Button>}
+        {groupStep === 2 && <Button type="primary" onClick={() => setGroupStep(3)}>继续 @ 询问是否需要研发</Button>}
+        <Button onClick={() => { setGroupStep(0); setGroupOpen(false); }}>关闭演示</Button>
+      </Space>
+    </Modal>
   </>;
 }

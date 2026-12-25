@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../../lib/demo-storage';
 
 import { useEffect, useState } from 'react';
 import { useSearchParams } from "next/navigation";
@@ -28,7 +29,7 @@ import { resumeProductionForecast } from '../data/executor-resume-forecast';
 import { pmcReturnUrl } from '../data/pmc-bridge';
 import { beginDemoScenario } from '../data/executor-demo-scenarios';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
-import { DemoAccountSelect, MessageCenter, PinnedPlatformNotice, useDemoAccount } from '../message-center';
+import { DemoAccountSelect, MessageCenter, useDemoAccount } from '../message-center';
 
 const STATES = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' } as const;
 const BATCH_ACTIONS: Record<string, ExecutorAction> = { 开始: 'start', 暂停: 'pause', 启动: 'resume', 结束: 'finish-batch' };
@@ -52,7 +53,10 @@ function readPublishedGraphs(flows: PipelineDraft[]): Record<string, PublishedGr
   const examples = phase3PublishedGraphs();
   return Object.fromEntries(flows.map(flow => {
     const key = flow.graphKey ?? `annotation-demo.published.${flow.id}.v${flow.version ?? 1}`;
-    try { return [key, (JSON.parse(localStorage.getItem(key) ?? 'null') as PublishedGraph | undefined) ?? examples[key]]; }
+    try {
+      const saved = JSON.parse(demoStorage.getItem(key) ?? 'null') as PublishedGraph | undefined;
+      return [key, saved ?? examples[key]];
+    }
     catch { throw new Error('发布版本快照损坏，请检查本机数据'); }
   }));
 }
@@ -231,7 +235,6 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   return <div className="hawk-executor-workbench">
     {holder}{modalHolder}
     <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.phase3Demo && <Tag color="gold">模拟数据</Tag>}{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap>{executor.projectId && <Button onClick={saveTemplate}>{isExecutorTemplateSaved(workspace, id) ? '取消此模板' : '保存为模板'}</Button>}<ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
-    <PinnedPlatformNotice className="hawk-executor-notice" />
     {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态与末端产量，不会发起真实生产。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => { const terminal = batches.at(-1); window.location.assign(pmcReturnUrl(executor.pmcBridge!, { executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready', completed: terminal?.success ?? 0, failed: terminal?.failed ?? 0 })); }}>回传并返回项目中枢</Button>} />}
     {storageError && <Alert type="error" showIcon message={storageError} />}
     <div className="hawk-executor-layout">
@@ -263,8 +266,6 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
           runMode: executor.runMode,
           activeRunMs: executor.runMode === 'stream' ? (runtime?.started ? executor.stream?.stageActiveMs?.[viewedIndex] : 0) : undefined,
           showRunClock: executor.runMode === 'stream' && !branchMode,
-          inputSource: viewed.inputFromBatchId ? `来自本执行器批次 ${viewed.inputFromBatchId}` : '本次输入',
-          showInputSource: false,
           showBatchCaption: false,
           waiting: Boolean(viewed.inputFromBatchId && !viewed.inputResource),
           inputEditable: viewedIndex === topology.root && !runtime?.started,

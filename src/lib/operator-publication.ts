@@ -1,3 +1,4 @@
+import { demoStorage } from './demo-storage';
 export const WORKSPACE_KEY = 'annotation-demo.local-workspace.v2';
 export const OPERATOR_MAP_KEY = 'hawk.stage-map.v1';
 export const OPERATOR_MAP_EVENT = 'hawk-stage-map-change';
@@ -21,7 +22,7 @@ export function operatorIsOnline(code: string, map: MapData) {
   return map.operatorByCode?.[code]?.online ?? (code !== PREVIEW_OPERATOR && code !== OFFLINE_CATALOGUE_OPERATOR);
 }
 export function readCurrentOperatorMap() {
-  return readOperatorMap(localStorage.getItem(OPERATOR_MAP_KEY));
+  return readOperatorMap(demoStorage.getItem(OPERATOR_MAP_KEY));
 }
 
 type GraphNode = { id: string; data?: { operatorId?: string; op?: string; label?: string; flowId?: string; flowVersion?: string } };
@@ -55,7 +56,7 @@ export function staticPublicationGraph(nodes: ReadonlyArray<{ key: string; opera
 
 export function readWorkflowGraph<T extends PublicationGraph>(key: string): T | undefined {
   try {
-    const graph = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const graph = JSON.parse(demoStorage.getItem(key) ?? 'null');
     return Array.isArray(graph?.nodes) ? graph : undefined;
   } catch { return undefined; }
 }
@@ -67,7 +68,7 @@ type ListedFlow = {
   catalogue?: { name: string; description: string; domain: string };
 };
 
-export function listedLocalFlows(raw = localStorage.getItem(WORKSPACE_KEY)) {
+export function listedLocalFlows(raw = demoStorage.getItem(WORKSPACE_KEY)) {
   try {
     const workspace = JSON.parse(raw ?? 'null') as { groups?: { drafts: ListedFlow[] }[] } | null;
     return (workspace?.groups ?? []).flatMap(group => group.drafts ?? []).filter(flow =>

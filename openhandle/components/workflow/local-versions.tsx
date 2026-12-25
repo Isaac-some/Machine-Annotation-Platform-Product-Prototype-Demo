@@ -1,3 +1,4 @@
+import { demoStorage } from '../../../src/lib/demo-storage';
 import { useState } from 'react';
 
 type Version = { version: number; revision?: number; graph: { nodes: { id: string; data: { label: string; operatorId?: string; config?: Record<string, unknown> } }[]; edges: { id: string; source: string; target: string }[]; groupFlowIds?: string[] } };
@@ -5,11 +6,11 @@ export function LocalVersions({ draftId }: { draftId: string }) {
   const [versions] = useState(() => {
     const prefix = `annotation-demo.published.${draftId}.v`;
     const versions: Version[] = [];
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index);
+    for (let index = 0; index < demoStorage.length; index++) {
+      const key = demoStorage.key(index);
       if (!key?.startsWith(prefix)) continue;
       try {
-        const graph = JSON.parse(localStorage.getItem(key)!) as Version['graph'] & { revision?: number };
+        const graph = JSON.parse(demoStorage.getItem(key)!) as Version['graph'] & { revision?: number };
         if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) continue;
         versions.push({ version: Number(key.slice(prefix.length)), revision: graph.revision, graph });
       } catch { /* An incomplete snapshot cannot be selected. */ }

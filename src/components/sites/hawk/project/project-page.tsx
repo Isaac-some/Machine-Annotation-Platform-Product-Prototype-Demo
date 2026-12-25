@@ -65,7 +65,7 @@ export function ProjectPage() {
       setModalOpen(false);
       form.resetFields();
       if (!editing) setPage(1);
-      msg.success(editing ? "项目已保存到本机" : "项目已创建并保存到本机");
+      msg.success(editing ? "项目已应用于本次演示" : "项目已创建并应用于本次演示");
     } catch { msg.error("本机存储失败，请保留表单并重试"); }
   };
   const toggleFav = (project: ProjectRow) => {

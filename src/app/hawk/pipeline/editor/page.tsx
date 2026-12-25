@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../../lib/demo-storage';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from "next/navigation";
@@ -90,7 +91,7 @@ function EditorInner() {
   }, [draft, fromMap, pipelinePath, router]);
   useEffect(() => {
     let active = true;
-    const initialized = localStorage.getItem(WORKSPACE_KEY) === null ? writeWorkspace(readWorkspace()) : Promise.resolve(true);
+    const initialized = demoStorage.getItem(WORKSPACE_KEY) === null ? writeWorkspace(readWorkspace()) : Promise.resolve(true);
     void initialized.then(saved => {
       if (!active) return;
       if (saved) setWorkspaceReady(true);

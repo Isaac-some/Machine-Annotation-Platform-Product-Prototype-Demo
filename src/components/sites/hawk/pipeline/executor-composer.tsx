@@ -187,7 +187,7 @@ function ExecutorComposerDialog({
           flows: selected,
           links,
           fieldMappings: inherited,
-        }); } catch { submitted.current = false; setError('未能保存到本机，请检查浏览器存储空间后重试。已填内容会保留。'); }
+        }); } catch { submitted.current = false; setError('未能应用于本次演示，请重试。已填内容会保留。'); }
       }}
     >
       <Typography.Paragraph type="secondary" style={{ marginBottom: 14 }}>

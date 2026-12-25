@@ -1,4 +1,5 @@
 'use client';
+import { demoStorage } from '../../../../lib/demo-storage';
 
 import { useState } from 'react';
 import { Form, Input, Modal, Select, message } from 'antd';
@@ -44,14 +45,14 @@ export function WorkflowCreateDialog({ open, existingDraft, onClose, onCreated }
         outputs: [],
       };
       if (existingDraft) {
-        if (!localStorage.getItem('annotation-demo.graph.' + draft.id)) throw new Error('工作流画布尚未保存');
+        if (!demoStorage.getItem('annotation-demo.graph.' + draft.id)) throw new Error('工作流画布尚未保存');
       } else {
         const start = createNode(getOperator('control.start')!, 'start', { x: 60, y: 180 });
         start.data.config['工作流输入字段'] = '[]';
         const end = createNode(getOperator('control.result')!, 'end', { x: 410, y: 180 });
         const edges = [{ id: 'start-end', source: 'start', target: 'end', type: 'phase2' }];
         key = 'annotation-demo.graph.' + draft.id;
-        localStorage.setItem(key, JSON.stringify({ revision: 1, nodes: [start, end].map(node => ({ ...node, type: 'phase2' })), edges }));
+        demoStorage.setItem(key, JSON.stringify({ revision: 1, nodes: [start, end].map(node => ({ ...node, type: 'phase2' })), edges }));
       }
       if (current.groups.some(group => group.drafts.some(item => item.id === draft.id))) throw new Error('此工作流已保存');
       const target = current.groups.find(group => groupProjectId(current, group) === project.id);
@@ -63,7 +64,7 @@ export function WorkflowCreateDialog({ open, existingDraft, onClose, onCreated }
       onClose();
       onCreated(draft.id);
     } catch (error) {
-      if (key) localStorage.removeItem(key);
+      if (key) demoStorage.removeItem(key);
       if (!error || typeof error !== 'object' || !('errorFields' in error)) msg.error('新工作流保存失败，请重试');
     } finally {
       setSaving(false);

@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../src/lib/demo-storage';
 
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -168,7 +169,7 @@ function WorkflowBuilderInner() {
   useEffect(() => {
     queueMicrotask(() => {
       try {
-        const stored = window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(LEGACY_STORAGE_KEY);
+        const stored = demoStorage.getItem(STORAGE_KEY) || demoStorage.getItem(LEGACY_STORAGE_KEY);
         if (stored) {
           const parsed = JSON.parse(stored) as Snapshot & { workflowName?: string };
           if (Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
@@ -197,7 +198,7 @@ function WorkflowBuilderInner() {
     if (!hydrated) return;
     const timer = window.setTimeout(() => {
       const snapshotNodes = nodes.map((node) => ({ ...node, data: { ...node.data, runState: "idle", runDetail: undefined } }));
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ workflowName, nodes: snapshotNodes, edges, savedAt: new Date().toISOString() }));
+      demoStorage.setItem(STORAGE_KEY, JSON.stringify({ workflowName, nodes: snapshotNodes, edges, savedAt: new Date().toISOString() }));
       setSaveState("saved");
     }, 500);
     return () => window.clearTimeout(timer);
@@ -599,8 +600,8 @@ function WorkflowBuilderInner() {
     if (validatedFingerprint !== currentFingerprint) { toast.warning("当前草稿尚未完成素材校验，已先为你开始校验。"); startValidationRun(); return; }
     const id = `private-wf-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${Math.random().toString(36).slice(2, 8)}`;
     const record = { id, name: workflowName, visibility: "owner_only", registration: "project_private", status: "online", validatedAt: new Date().toISOString(), createdAt: new Date().toISOString(), snapshot: { nodes, edges } };
-    const existing = JSON.parse(window.localStorage.getItem(PRIVATE_WORKFLOWS_KEY) || "[]") as unknown[];
-    window.localStorage.setItem(PRIVATE_WORKFLOWS_KEY, JSON.stringify([record, ...existing].slice(0, 20)));
+    const existing = JSON.parse(demoStorage.getItem(PRIVATE_WORKFLOWS_KEY) || "[]") as unknown[];
+    demoStorage.setItem(PRIVATE_WORKFLOWS_KEY, JSON.stringify([record, ...existing].slice(0, 20)));
     setCreatedWorkflowId(id); setSuccessOpen(true);
   };
 

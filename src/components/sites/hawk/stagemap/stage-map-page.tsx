@@ -1,4 +1,5 @@
 "use client";
+import { demoStorage } from '../../../../lib/demo-storage';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -43,20 +44,20 @@ const subscribe = (listener: () => void) => {
   return () => { window.removeEventListener(MAP_EVENT, listener); window.removeEventListener("storage", listener); window.removeEventListener(WORKSPACE_EVENT, listener); };
 };
 function useMapStore() {
-  const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(MAP_KEY) ?? INITIAL_MAP, () => INITIAL_MAP);
+  const raw = useSyncExternalStore(subscribe, () => demoStorage.getItem(MAP_KEY) ?? INITIAL_MAP, () => INITIAL_MAP);
   return useMemo(() => { try { return { ...JSON.parse(INITIAL_MAP), ...JSON.parse(raw) } as MapStore; } catch { return JSON.parse(INITIAL_MAP) as MapStore; } }, [raw]);
 }
 function createGraphStore(keys: string[]) {
-  const read = () => typeof window === 'undefined' ? '[]' : JSON.stringify(keys.map(key => localStorage.getItem(key)));
+  const read = () => typeof window === 'undefined' ? '[]' : JSON.stringify(keys.map(key => demoStorage.getItem(key)));
   let current = read();
   return { snapshot: () => current, subscribe: (listener: () => void) => {
     const refresh = () => { const next = read(); if (next !== current) { current = next; listener(); } };
     const cleanup = subscribe(refresh); refresh(); return cleanup;
   } };
 }
-function saveMap(store: MapStore) { localStorage.setItem(MAP_KEY, JSON.stringify(store)); window.dispatchEvent(new Event(MAP_EVENT)); }
+function saveMap(store: MapStore) { demoStorage.setItem(MAP_KEY, JSON.stringify(store)); window.dispatchEvent(new Event(MAP_EVENT)); }
 function useGraph(key?: string) {
-  const raw = useSyncExternalStore(subscribe, () => key ? localStorage.getItem(key) ?? "null" : "null", () => "null");
+  const raw = useSyncExternalStore(subscribe, () => key ? demoStorage.getItem(key) ?? "null" : "null", () => "null");
   return useMemo(() => { try { return JSON.parse(raw) as Graph | null; } catch { return null; } }, [raw]);
 }
 const domains = ["AI 打标与模型", "视频处理", "图片处理", "文档处理", "3D 处理", "表格与字段处理", "校验与过滤", "其他", "预览与交付", "音频处理", "存储与取数"];
@@ -300,7 +301,7 @@ export function StageMapPage() {
         if (!await writeWorkspace({ ...current, groups: current.groups.map(group => ({ ...group, drafts: group.drafts.map(flow => flow.id === selectedFlow.id ? { ...flow, name: values.name, description: values.description } : flow) })) })) throw new Error("保存失败");
         saveMap({ ...mapStore, flowUsage: { ...mapStore.flowUsage, [selectedFlow.id]: values.usage ?? "" } });
       } else if (selectedOp) {
-        const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(localStorage.getItem(MAP_KEY)) };
+        const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(demoStorage.getItem(MAP_KEY)) };
         saveMap({ ...live, operatorByCode: { ...live.operatorByCode, [selectedOp.code]: { ...live.operatorByCode?.[selectedOp.code], ...values, ...(listing ? { online: true } : {}) } } });
       }
       setListing(false);
@@ -330,7 +331,7 @@ export function StageMapPage() {
         ...group, drafts: group.drafts.map(item => item.id === flow.id ? { ...item, catalogueOnline: true, catalogue } : item),
       }));
       if (!await writeWorkspace({ ...current, groups })) throw new Error("保存失败");
-      const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(localStorage.getItem(MAP_KEY)) };
+      const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(demoStorage.getItem(MAP_KEY)) };
       if (live.flowAvailability[flow.id] === false) {
         saveMap({ ...live, flowAvailability: { ...live.flowAvailability, [flow.id]: true } });
       }
@@ -343,7 +344,7 @@ export function StageMapPage() {
 
   const changeOnline = () => {
     try {
-      const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(localStorage.getItem(MAP_KEY)) };
+      const live = { ...mapStore, ...readOperatorMap<Partial<LocalOperator>>(demoStorage.getItem(MAP_KEY)) };
       if (flowMode && selectedFlow) {
         const flow = currentManagedFlow(selectedFlow.id);
         if (!flow) { msg.error("工作流当前不可操作，请刷新后重试"); return; }

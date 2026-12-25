@@ -1,10 +1,11 @@
 "use client";
+import { showDiagnosisHistory, useBatchDiagnosisStatus } from "../diagnoser";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/lib/demo-navigation";
 import { Alert, Breadcrumb, Button, Divider, Form, Input, InputNumber, message, Modal, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
-import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, StopOutlined } from "@ant-design/icons";
+import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, RobotOutlined, StopOutlined } from "@ant-design/icons";
 import { NODE_STATUS, STATUS_PILL, type BatchNode, type BatchRow, type BatchStatus, type BatchSystemConfig, type NodeSpeedConfig } from "../data/mock-batches";
 import { readWorkspace, useWorkspace, writeWorkspace } from "../data/local-workspace";
 import { BatchDeliveryStatus, DeliveryControls, FinishControl, downloadDelivery } from './delivery-controls';
@@ -81,18 +82,16 @@ export function BatchDetailPage() {
     message={failed === scenario ? '演示数据准备失败，请刷新重试' : '正在准备演示数据…'} />;
   if (!permitted || !batch) return <div style={{ padding: 24 }}>{canViewProject(account, project) && query.get('demo') ? '正在准备演示数据…' : UNAVAILABLE}</div>;
   const workbench = () => router.push('/hawk/pipeline/executor?id=' + encodeURIComponent(batch.executorId!));
-  return <>{batch.executorId && <Alert type="info" message="此批次由执行器统一调度，前往工作台操作运行和输入。" action={<Button onClick={workbench}>打开执行器</Button>} />}<BatchDetailPanel key={`${batch.id}:${query.get('panel')}:${query.get('exportId')}:${query.get('nodes')}`} batch={batch} projectName={project?.name ?? '-'}
-    execution={batch.executorId ? { runMode: workspace.executors.find(e => e.id === batch.executorId)?.runMode, inputSource: batch.inputFromBatchId ? `来自本执行器 Batch ${batch.inputFromBatchId}` : '本次输入', waiting: !batch.inputResource, canAction: () => false, onAction: workbench, onEditInput: workbench, inputEditable: false } : undefined}
+  return <BatchDetailPanel key={`${batch.id}:${query.get('panel')}:${query.get('exportId')}:${query.get('nodes')}`} batch={batch} projectName={project?.name ?? '-'}
+    execution={batch.executorId ? { runMode: workspace.executors.find(e => e.id === batch.executorId)?.runMode, waiting: !batch.inputResource, canAction: () => false, onAction: workbench, onEditInput: workbench, inputEditable: false } : undefined}
     onUpdate={patch => { const current = readWorkspace(); writeWorkspace({ ...current, batches: current.batches.map(item => item.id === batch.id ? { ...item, ...patch } : item) }); }}
-    breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push('/hawk/project/detail/' + projectId)}>项目详情</a> }, { title: '批次详情' }]} />} /></>;
+    breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push('/hawk/project/detail/' + projectId)}>项目详情</a> }, { title: '批次详情' }]} />} />;
 }
 
 export interface BatchExecutionContext {
   runMode?: 'batch' | 'stream';
   activeRunMs?: number;
   showRunClock?: boolean;
-  inputSource: string;
-  showInputSource?: boolean;
   showBatchCaption?: boolean;
   waiting: boolean;
   canAction: (action: string) => boolean;
@@ -109,6 +108,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
 }) {
   const query = useSearchParams();
   const batchId = batch.id;
+  const diagnosisStatus = useBatchDiagnosisStatus(batch.projectId, batchId);
   const configurationReadOnly = batch.status !== '初始化' || Boolean(execution && !execution.inputEditable);
   const [msg, contextHolder] = message.useMessage();
   const [fieldsOpen, setFieldsOpen] = useState(false);
@@ -168,7 +168,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       onUpdate(patch);
       return true;
     } catch {
-      msg.error("本地保存失败，请检查浏览器存储空间后重试。修改内容仍保留在窗口中。");
+      msg.error("本地保存失败，请重试。修改内容仍保留在窗口中。");
       return false;
     }
   };
@@ -181,7 +181,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       return true;
     }
     if (!updateBatch({ nodeSpeedSettings: settings })) return false;
-    msg.success('节点配置已保存到本机');
+    msg.success('节点配置已应用于本次演示');
     return true;
   };
   const availableFields = [...new Set([...FIELD_OPTIONS, ...(batch.outputFields ?? [])])];
@@ -275,7 +275,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       <div className="hawk-batch-header-top">
         <div className="hawk-batch-heading">批次详情<span style={{ color: pill.color, background: pill.bg }}>{batch.status}</span></div>
         <Space size={10} wrap>
-          <Select aria-label="通知强度" value={batch.notice} open={noticeOpen} onOpenChange={setNoticeOpen} prefix="通知强度:" style={{ width: 190 }} onChange={notice => { setNoticeOpen(false); if (updateBatch({ notice })) msg.success("通知强度已保存到本机"); }} popupRender={menu => <>{menu}<Divider style={{ margin: '4px 0' }} /><Button type="text" block onClick={() => { setNoticeOpen(false); setAlarmOpen(true); }}>梯度告警</Button></>} classNames={{ popup: { root: "hawk-notice-menu" } }} options={["飞书消息", "飞书加急", "短信加急", "电话加急"].map(value => ({ value, label: value }))} />
+          <Select aria-label="通知强度" value={batch.notice} open={noticeOpen} onOpenChange={setNoticeOpen} prefix="通知强度:" style={{ width: 190 }} onChange={notice => { setNoticeOpen(false); if (updateBatch({ notice })) msg.success("通知强度已应用于本次演示"); }} popupRender={menu => <>{menu}<Divider style={{ margin: '4px 0' }} /><Button type="text" block onClick={() => { setNoticeOpen(false); setAlarmOpen(true); }}>梯度告警</Button></>} classNames={{ popup: { root: "hawk-notice-menu" } }} options={["飞书消息", "飞书加急", "短信加急", "电话加急"].map(value => ({ value, label: value }))} />
           <Button onClick={() => { setDraftFields([...(batch.outputFields ?? [])]); setFieldsOpen(true); }}>输出字段</Button>
           <Button onClick={() => { configForm.setFieldsValue({ ...DEFAULT_CONFIG, ...batch.systemConfig, redis: { ...DEFAULT_CONFIG.redis, ...batch.systemConfig?.redis } }); setConfigOpen(true); }}>配 置</Button>
         </Space>
@@ -299,7 +299,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => !execution?.runtimeDetails && (execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title))).map(action => action.title === "结束" ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
       </div>
     </div>
-    <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen} detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen} />
+    <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen} detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen} onLocateNode={seq=>{setThroughputOpen(false);setConfigNodeSeq(seq);}} />
     <div className="hawk-batch-graph" ref={graphRef} onPointerDown={event => {
       if ((event.target as HTMLElement).closest("button, a, .hawk-batch-minimap")) return;
       drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: offset.x, offsetY: offset.y }; event.currentTarget.setPointerCapture(event.pointerId);
@@ -319,9 +319,13 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} selected={configNodeSeq === node.seq} onConfigure={() => { setThroughputOpen(false); setConfigNodeSeq(node.seq); }} retryEnabled={!execution && !batch.finish && batch.failed > 0 && ["已暂停", "部分失败"].includes(batch.status)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
       </div>
       <div className="hawk-batch-zoom"><Button aria-label="缩小画布" type="text" size="small" icon={<MinusOutlined />} onClick={() => zoom(scale - 0.1)} /><span>{Math.round(scale * 100)}%</span><Button aria-label="放大画布" type="text" size="small" icon={<PlusOutlined />} onClick={() => zoom(scale + 0.1)} /><Button aria-label="适应画布" type="text" size="small" icon={<ExpandOutlined />} onClick={fitView} /></div>
+      <Tooltip title={diagnosisStatus.running ? '诊断中 · 查看诊断记录' : diagnosisStatus.unread ? '有未读诊断结果' : '诊断记录'} placement="left">
+        <Button className="hawk-batch-diagnosis-history" type="primary" shape="circle" size="large"
+          icon={<RobotOutlined />} aria-label="诊断记录" data-running={diagnosisStatus.running} data-unread={diagnosisStatus.unread}
+          onClick={() => showDiagnosisHistory(batch.projectId, batch.id)} />
+      </Tooltip>
       <button className="hawk-batch-minimap" aria-label="小地图：适应画布" onClick={fitView}><svg viewBox={"-30 -30 " + (graphWidth + 60) + " " + (graphHeight + 60)}>{batch.nodes.map((node, index) => <rect key={node.seq} x={position(index).x} y={position(index).y} width={NODE_W} height={NODE_H} rx={8} fill="#fff" stroke="#cbd5e1" strokeWidth={4} />)}<rect x={-offset.x / scale} y={-offset.y / scale} width={viewport.width / scale} height={viewport.height / scale} fill="none" stroke="#91caff" strokeWidth={3} /></svg></button>
     </div>
-    {execution && execution.showInputSource !== false && <div className="hawk-batch-binding"><span>输入来源：{execution.inputSource}</span><span>{execution.waiting ? '等待前置批次产出，当前批次不可提前启动' : '按执行器固定关系接续'}</span></div>}
     <div className="hawk-batch-resources">
       <div className="hawk-batch-resource-input"><span>输入资源</span><Typography.Text ellipsis={{ tooltip: batch.inputResource }}>{batch.inputResource || (execution?.waiting ? '等待前置批次产出' : execution ? '待配置输入' : '-')}</Typography.Text><Tooltip title="复制输入资源"><Button aria-label="复制输入资源" type="text" size="small" icon={<CopyOutlined />} disabled={!batch.inputResource} onClick={() => copy(batch.inputResource)} /></Tooltip><Tooltip title="导出本地资源元数据 JSON"><Button aria-label="导出输入资源元数据" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("input")} /></Tooltip><Button aria-label="编辑输入资源" type="text" size="small" icon={<EditOutlined />} disabled={configurationReadOnly} onClick={() => { if (execution) { execution.onEditInput(); return; } setInputValue(batch.inputResource); setInputOpen(true); }} /></div>
       <div className="hawk-batch-resource-delivery"><span>交付文件</span><Typography.Text ellipsis={{ tooltip: batch.deliveryResource }}>{batch.deliveryResource || "-"}</Typography.Text>{batch.deliveryResource && <><Button aria-label="复制交付资源" type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(batch.deliveryResource!)} /><Tooltip title="下载交付文件；旧资源仅提供原有元数据"><Button aria-label="下载交付文件" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("delivery")} /></Tooltip></>}<DeliveryControls batchId={batch.id} /></div>
@@ -336,12 +340,12 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       editable={throughputDemo || Boolean(nodeSpeedSettings)}
       onSave={settings => saveNodeSpeedSettings({ ...nodeSpeedSettings, [configNode.seq]: settings })}
       onClose={() => setConfigNodeSeq(undefined)} />}
-    <Modal title="输出字段" open={fieldsOpen} width={560} okText="保 存" cancelText="取 消" onCancel={() => setFieldsOpen(false)} onOk={() => { if (draftFields.some(value => !value)) { msg.warning("请选择输出字段或删除空行"); return; } if (!updateBatch({ outputFields: draftFields as string[] })) return; setFieldsOpen(false); msg.success("输出字段已保存到本机"); }}>
+    <Modal title="输出字段" open={fieldsOpen} width={560} okText="保 存" cancelText="取 消" onCancel={() => setFieldsOpen(false)} onOk={() => { if (draftFields.some(value => !value)) { msg.warning("请选择输出字段或删除空行"); return; } if (!updateBatch({ outputFields: draftFields as string[] })) return; setFieldsOpen(false); msg.success("输出字段已应用于本次演示"); }}>
       <Typography.Text type="secondary">共 {draftFields.length} 项</Typography.Text>
       <div className="hawk-batch-fields">{draftFields.map((field, index) => <div key={index}><Select aria-label={"输出字段 " + (index + 1)} showSearch value={field} placeholder="请选择输出字段" options={availableFields.filter(value => value === field || !draftFields.includes(value)).map(value => ({ value, label: value }))} onChange={value => setDraftFields(previous => previous.map((item, i) => i === index ? value : item))} /><Button aria-label={"删除输出字段 " + (index + 1)} danger type="text" icon={<DeleteOutlined />} onClick={() => setDraftFields(previous => previous.filter((_, i) => i !== index))} /></div>)}</div>
       <Button type="dashed" block icon={<PlusOutlined />} disabled={draftFields.length >= availableFields.length} onClick={() => setDraftFields(previous => [...previous, undefined])}>新增输出字段</Button>
     </Modal>
-    <Modal title={configurationReadOnly ? '系统配置（只读）' : '系统配置'} className="hawk-batch-config" open={configOpen} width={560} okText="保存配置" cancelText="取 消" footer={configurationReadOnly ? <Button onClick={() => setConfigOpen(false)}>关闭</Button> : undefined} onCancel={() => setConfigOpen(false)} onOk={() => { if (configurationReadOnly) return; return configForm.validateFields().then(systemConfig => { if (!updateBatch({ systemConfig })) return; setConfigOpen(false); msg.success("系统配置已保存到本机"); }); }}>
+    <Modal title={configurationReadOnly ? '系统配置（只读）' : '系统配置'} className="hawk-batch-config" open={configOpen} width={560} okText="保存配置" cancelText="取 消" footer={configurationReadOnly ? <Button onClick={() => setConfigOpen(false)}>关闭</Button> : undefined} onCancel={() => setConfigOpen(false)} onOk={() => { if (configurationReadOnly) return; return configForm.validateFields().then(systemConfig => { if (!updateBatch({ systemConfig })) return; setConfigOpen(false); msg.success("系统配置已应用于本次演示"); }); }}>
       <Typography.Text type="secondary">{configurationReadOnly ? '批次已启动，当前生效配置仅供查看；修改输入或链路请创建新的执行实例。' : '系统配置请谨慎修改'}</Typography.Text>
       <Form disabled={configurationReadOnly} form={configForm} labelCol={{ flex: "144px" }} wrapperCol={{ flex: 1 }} labelAlign="left" colon={false}>
         <Form.Item name="primaryKey" label="主键" rules={[{ required: true }]}><Select options={availableFields.map(value => ({ value, label: value }))} /></Form.Item>
@@ -368,6 +372,6 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       </div>
       <div className="hawk-batch-cost-note">{execution?.runtimeDetails ? '资源级真实结算数据待接入。' : 'ⓘ　以上金额根据供应商参考价格及当前用量估算，仅供成本参考，最终金额以实际结算结果为准。'}</div>
     </Modal>
-    <Modal title="编辑输入资源" open={inputOpen} okText="保 存" cancelText="取 消" onCancel={() => setInputOpen(false)} onOk={() => { if (configurationReadOnly) return; if (!updateBatch({ inputResource: inputValue.trim() })) return; setInputOpen(false); msg.success("输入资源已保存到本机"); }}><Input value={inputValue} onChange={event => setInputValue(event.target.value)} placeholder="请输入 CID 或资源地址" /><Typography.Text type="secondary">仅更新本地原型中的资源引用。</Typography.Text></Modal>
+    <Modal title="编辑输入资源" open={inputOpen} okText="保 存" cancelText="取 消" onCancel={() => setInputOpen(false)} onOk={() => { if (configurationReadOnly) return; if (!updateBatch({ inputResource: inputValue.trim() })) return; setInputOpen(false); msg.success("输入资源已应用于本次演示"); }}><Input value={inputValue} onChange={event => setInputValue(event.target.value)} placeholder="请输入 CID 或资源地址" /><Typography.Text type="secondary">仅更新本地原型中的资源引用。</Typography.Text></Modal>
   </div>;
 }
