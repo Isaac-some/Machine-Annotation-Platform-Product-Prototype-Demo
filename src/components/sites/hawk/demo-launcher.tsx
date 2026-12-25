@@ -22,7 +22,14 @@ export function DemoLauncher() {
   const account = useDemoAccount();
   const executor = workspace.executors.find(e => e.id === (query.get('executorId') ?? query.get('id')) &&
     (e.projectId === undefined || canViewProject(account, workspace.projects.find(project => project.id === e.projectId))));
-  const atWorkbench = usePathname().replace(/\/$/, '').endsWith('/hawk/pipeline/executor');
+  const pathname = usePathname().replace(/\/$/, '');
+  const atWorkbench = pathname.endsWith('/hawk/pipeline/executor') || pathname.includes('/hawk/workflow/detail/');
+  const isEditor = pathname.endsWith('/hawk/pipeline/editor');
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener('hawk:open-demos', show);
+    return () => window.removeEventListener('hawk:open-demos', show);
+  }, []);
   useEffect(() => {
     if (!scene || pending.current === scene) return;
     const scenario = DEMO_SCENARIOS.find(s => s.id === scene);
@@ -51,9 +58,18 @@ export function DemoLauncher() {
       try { if (!await writeWorkspace(beginDemoScenario(readWorkspace(), executor.id))) throw new Error('演示保存失败，请重试'); window.dispatchEvent(new Event(WORKSPACE_RESUME_EVENT)); }
       catch (e) { setError(e instanceof Error ? e.message : '演示启动失败'); }
     }}>开始演示</Button>} />}
-    {!open && <Button type="primary" shape="round" size="large" aria-label="打开演示抽屉" title="12.8 需求演示" icon={<PlayCircleOutlined />} style={{ position: 'fixed', left: 20, bottom: 20, height: 44, zIndex: 1100, boxShadow: '0 4px 16px #1677ff44' }} onClick={() => setOpen(true)}>12.8 需求演示</Button>}
+    {!open && !atWorkbench && <Button type="primary" shape={isEditor ? "circle" : "round"} size="large" aria-label="打开演示抽屉" title="演示与验收" icon={<PlayCircleOutlined />} style={{ position: 'fixed', left: isEditor ? 10 : 20, bottom: isEditor ? 35 : 20, height: 44, zIndex: 990, boxShadow: '0 4px 16px #1677ff44' }} onClick={() => setOpen(true)}>{!isEditor && "12.8 需求演示"}</Button>}
     <Drawer title="演示与验收" placement="left" width={420} open={open} onClose={() => setOpen(false)}>
-      <h3 style={{ marginTop: 0 }}>Diagnoser · 三种独立场景</h3>
+      <h3 style={{ marginTop:0 }}>执行器三期</h3>
+      <div style={{ display:'grid', gap:10 }}>
+        {[
+          ['输入资源与流式运行', '/hawk/pipeline/executor/?example=phase3&id=phase3-input&panel=configuration'],
+          ['分支目标与批次进度', '/hawk/pipeline/executor/?example=phase3&id=phase3-branch'],
+          ['手动编排 · 文件后缀分流', '/hawk/pipeline/editor/?draft=phase3-files'],
+          ['手动编排 · 数字分流', '/hawk/pipeline/editor/?draft=phase3-relay'],
+        ].map(([name, url]) => <Button block key={url} onClick={() => { setOpen(false); router.push(url); }}>{name}</Button>)}
+      </div>
+      <h3 style={{ marginTop: 26 }}>Diagnoser · 三种独立场景</h3>
       <div style={{ display: 'grid', gap: 10 }}>
         <Button block onClick={() => { setOpen(false); router.push('/hawk/project/batch/?id=234&batchId=5887&panel=failure'); }}>A · 明确执行报错 · 网页单次诊断</Button>
         <Button block onClick={() => { setOpen(false); router.push('/hawk/project/batch/?id=234&batchId=5887&panel=alarm'); }}>B · 失败率触达阈值 · 飞书告警卡片</Button>

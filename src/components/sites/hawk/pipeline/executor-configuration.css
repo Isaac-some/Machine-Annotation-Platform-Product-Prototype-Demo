@@ -12,9 +12,8 @@
 .hawk-executor-configuration .ant-input-number-input{min-height:34px}
 .hawk-executor-configuration .ant-select-single{height:36px;font-size:13px}
 .hawk-executor-configuration .ant-input-number{width:100%;box-shadow:none}
-.hawk-executor-configuration .hawk-executor-config-note,.hawk-executor-configuration .hawk-executor-config-footnote{font-size:12px;color:#64748b;line-height:20px;margin:0}
+.hawk-executor-configuration .hawk-executor-config-note{font-size:12px;color:#64748b;line-height:20px;margin:0}
 .hawk-executor-configuration .hawk-executor-config-grid .ant-form-item{margin-bottom:0}
-.hawk-executor-configuration .hawk-executor-settings-fields>.hawk-executor-config-note{margin-top:12px}
 .hawk-executor-configuration.hawk-settings-modal .hawk-settings-row{padding:0;align-items:start}
 .hawk-executor-configuration .hawk-settings-row .ant-form-item{margin:0}
 .hawk-executor-configuration .hawk-executor-mode,.hawk-executor-configuration .hawk-executor-reminder{display:inline-flex;max-width:100%;width:auto;background:#f8fafc;padding:3px;border:1px solid #e5eaf1;border-radius:9px;gap:3px}
@@ -35,49 +34,99 @@
 .hawk-stream-config-group .ant-form-item{margin-bottom:0}
 .hawk-stream-config-group>.ant-form-item{max-width:calc(50% - 8px)}
 .hawk-stream-config-group .ant-form-item-extra{font-size:12px;line-height:19px}
-.hawk-stream-observation .hawk-observation-slider{max-width:none;padding:8px 12px 0;margin-bottom:12px}
 .hawk-stream-settings>.ant-typography{margin:4px 0 16px;font-size:12px;line-height:19px;color:#5f6874}
 .hawk-executor-configuration .hawk-executor-rate-formula{background:transparent;color:#64748b;font-size:12px;line-height:20px;margin:10px 0 16px;padding:0}
 .hawk-executor-configuration .hawk-executor-target-settings .hawk-executor-config-note{margin-top:12px}
 .hawk-executor-configuration .hawk-executor-target-settings .ant-alert{margin-top:12px;font-size:12px}
 .hawk-executor-configuration .hawk-executor-reminder-row .hawk-executor-config-note{margin-top:10px}
-.hawk-executor-configuration .hawk-executor-config-footnote{border-top:1px solid #e5eaf1;padding:16px 0 20px}
 .hawk-executor-configuration .ant-input[disabled],.hawk-executor-configuration .ant-input-number-disabled .ant-input-number-input{color:#64748b}
 @media(max-width:640px){.hawk-executor-configuration .hawk-executor-config-grid{grid-template-columns:minmax(0,1fr);gap:16px}.hawk-executor-configuration.hawk-settings-modal .hawk-settings-row{grid-template-columns:minmax(0,1fr);gap:12px}.hawk-executor-configuration .hawk-executor-mode>.ant-radio-button-wrapper{padding:0 10px}.hawk-executor-configuration .hawk-executor-target-settings{padding:12px}.hawk-executor-configuration .hawk-executor-reminder>.ant-radio-button-wrapper{padding:0 10px}}
 
-.hawk-executor-configuration .hawk-observation-slider{padding:20px 12px 0;margin-bottom:32px}
-.hawk-executor-configuration .hawk-observation-slider .ant-slider{margin-inline:0}
 .hawk-executor-configuration .ant-form-item-extra{font-size:12px;line-height:20px;color:#64748b;margin-top:6px}
 .hawk-executor-configuration .ant-radio-button-wrapper-disabled,.hawk-executor-configuration .ant-select-disabled .ant-select-selection-item{color:#5f6874}
-.hawk-executor-configuration .hawk-observation-slider .ant-slider-mark-text{width:max-content;white-space:nowrap}
-.hawk-executor-configuration .hawk-observation-slider .ant-slider{margin:8px 8px 0}
-.hawk-executor-configuration .hawk-observation-slider-labels{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;margin:0 8px;color:#687385;font-size:12px;line-height:18px}
-.hawk-executor-configuration .hawk-observation-slider-labels span:nth-child(2){text-align:center}
-.hawk-executor-configuration .hawk-observation-slider-labels span:last-child{text-align:right}
-.hawk-executor-configuration .hawk-target-output-mode{display:flex;width:max-content;max-width:100%;margin-bottom:8px}
-.hawk-executor-configuration .hawk-target-output-mode .ant-radio-button-wrapper{height:32px;padding-inline:14px;line-height:30px}
-.hawk-executor-configuration .hawk-target-output-help{margin-top:6px}
 
-.hawk-config-locked-summary,.hawk-config-existing-settings>summary{cursor:pointer;font-size:13px;line-height:22px;color:#526176;font-weight:500}
-.hawk-config-locked-summary+.hawk-executor-settings-fields{margin-top:14px}
-.hawk-config-existing-settings{border-top:1px solid #e5eaf1;padding-top:16px}
-.hawk-executor-configuration .hawk-settings-section:has(>.hawk-config-locked-summary){padding:12px 0}
-
-.hawk-executor-configuration .ant-tabs-nav { margin: 0; }
-.hawk-executor-configuration .ant-tabs-tab { padding-block: 14px; }
-.hawk-executor-configuration .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: 28px; }
-.hawk-executor-configuration .ant-tabs-tabpane { min-height: 260px; padding-bottom: 4px; }
-.hawk-executor-config-alert { margin-top: 14px; }
-.hawk-branch-fields { display: grid; gap: 12px; }
-.hawk-branch-fields .hawk-settings-section-heading { margin-bottom: 2px; }
-.hawk-branch-fields .hawk-branch-settings-section { gap: 10px; padding: 14px; }
-.hawk-branch-fields .hawk-branch-settings-grid > label { color: #344252; font-size: 13px; }
-@media (max-width: 640px) {
-  .hawk-branch-fields .hawk-branch-settings-grid { grid-template-columns: minmax(0, 1fr); }
+.hawk-executor-configuration .hawk-executor-config-alert { margin-top: 14px; }
+.hawk-executor-configuration .hawk-settings-section > .ant-form-item:last-child,
+.hawk-executor-configuration .hawk-config-input .ant-form-item:last-child { margin-bottom: 0; }
+.hawk-executor-configuration .hawk-config-toggle {
+  display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0;
+  color: inherit; background: transparent; cursor: pointer; font: inherit;
 }
-.hawk-executor-configuration .ant-tabs-nav {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: #fff;
+.hawk-executor-configuration .hawk-config-toggle .anticon { font-size: 12px; }
+.hawk-executor-configuration .hawk-config-toggle[aria-expanded="false"] .anticon { transform: rotate(-90deg); }
+.hawk-config-input:has(.hawk-config-toggle[aria-expanded="false"]) .hawk-settings-section-heading { margin-bottom: 0; }
+.hawk-executor-configuration .ant-radio-wrapper { font-size: 13px; }
+.hawk-config-method .ant-radio-group { display: flex; gap: 10px; flex-wrap: wrap; }
+.hawk-config-method .ant-radio-wrapper {
+  display: inline-flex; flex-direction: row-reverse; gap: 10px; align-items: center;
+  padding: 7px 11px; margin: 0; border: 1px solid #d9dfe8; border-radius: 6px; background: #fff;
+}
+.hawk-config-method .ant-radio-wrapper > span:last-child { padding-inline: 0; }
+.hawk-config-method .ant-radio-wrapper .anticon { margin-left: 5px; color: #778398; }
+.hawk-config-method .ant-radio-wrapper:not(.ant-radio-wrapper-disabled):hover { border-color: #69b1ff; }
+.hawk-config-method .ant-radio-wrapper-checked { border-color: #1677ff; background: #f0f7ff; }
+.hawk-config-method .ant-radio-wrapper-disabled { background: #f8fafc; }
+.hawk-config-method .ant-radio-wrapper-disabled.ant-radio-wrapper-checked { color: #475569; border-color: #b7c7da; }
+.hawk-executor-configuration .hawk-config-input-hint {
+  display: flex; align-items: baseline; gap: 6px; margin: -6px 0 14px;
+  color: #1461b5; font-size: 12px; line-height: 20px;
+}
+.hawk-config-input .ant-upload-drag .ant-upload { padding: 14px 0; }
+.hawk-config-input .ant-upload-drag .anticon-inbox { font-size: 40px; color: #1677ff; }
+.hawk-config-input .ant-upload-drag p { margin: 2px 0; color: #263143; font-size: 14px; }
+.hawk-config-input .ant-upload-drag small { font-size: 12px; color: #64748b; }
+.hawk-config-input .hawk-config-input-count .ant-form-item-row { flex-direction: row; align-items: center; gap: 12px; margin-top: 14px; }
+.hawk-config-input .hawk-config-input-count .ant-form-item-label { flex: 0 0 auto; padding: 0; }
+.hawk-config-input .hawk-config-input-count .ant-form-item-control { flex: 1; }
+.hawk-config-input .hawk-config-input-count .ant-input-number { max-width: 144px; }
+
+.hawk-executor-configuration .hawk-branch-fields { display: grid; gap: 14px; }
+.hawk-executor-configuration .hawk-branch-fields .hawk-settings-section-heading { margin-bottom: 0; }
+.hawk-branch-fields .hawk-config-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.hawk-executor-configuration .hawk-branch-fields label {
+  display: grid; align-content: start; gap: 6px; color: #344252; font-size: 13px;
+}
+.hawk-branch-fields .hawk-config-flow { padding: 14px 16px 10px; border-radius: 8px; background: #f7f9fc; }
+.hawk-config-flow-heading { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 6px; font-size: 13px; }
+.hawk-config-flow-heading span, .hawk-config-flow-name small { color: #64748b; font-size: 12px; }
+.hawk-config-flow ul { list-style: none; padding: 0; margin: 0; }
+.hawk-config-flow li { position: relative; }
+.hawk-config-flow ul ul { --step: 28px; padding-left: var(--step); }
+.hawk-config-flow ul ul.is-serial { --step: 0px; }
+.hawk-config-flow ul ul li::before, .hawk-config-flow ul ul .hawk-config-flow-row::before,
+.hawk-config-flow-row:has(+ ul)::after {
+  content: ""; position: absolute; left: calc(6px - var(--step)); border-left: 2px solid #a5c6f2;
+}
+.hawk-config-flow ul ul li:not(:last-child)::before { top: 0; bottom: 0; }
+.hawk-config-flow ul ul .hawk-config-flow-row::before {
+  top: 0; height: 50%; width: var(--step); border-bottom: 2px solid #a5c6f2; border-bottom-left-radius: 8px;
+}
+.hawk-config-flow-row:has(+ ul)::after { top: 50%; bottom: 0; left: 6px; }
+.hawk-config-flow-row { display: grid; grid-template-columns: minmax(120px, 1fr) 150px 170px; align-items: center; gap: 14px; position: relative; padding: 8px 0; }
+.hawk-config-flow-name { position: relative; display: grid; gap: 3px; padding-left: 24px; font-size: 13px; overflow-wrap: anywhere; }
+.hawk-config-flow-name::before {
+  content: ""; position: absolute; top: 50%; transform: translateY(-50%); left: 1px;
+  width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #408af2; z-index: 1;
+}
+.hawk-config-flow-row:has(+ ul) .hawk-config-flow-name { grid-column: 1 / -1; }
+.hawk-config-flow-row:has(+ ul) .hawk-config-flow-name::before { background: #408af2; box-shadow: inset 0 0 0 2px #fff; }
+.hawk-config-flow-row label > span { font-size: 12px; }
+@media (max-width: 700px) {
+  .hawk-config-flow-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .hawk-config-flow-name { grid-column: 1 / -1; }
+  .hawk-config-flow ul ul { --step: 16px; }
+  .hawk-config-flow ul ul .hawk-config-flow-row:has(label)::before { height: 18px; }
+  .hawk-config-flow-name::before { top: 10px; }
+  .hawk-config-flow-row:has(+ ul)::after { top: 18px; }
+  .hawk-config-flow .hawk-config-flow-row:has(label) { padding-left: 22px; }
+  .hawk-config-flow-row:has(label) .hawk-config-flow-name { margin-left: -22px; }
+  .hawk-executor-configuration .hawk-config-input .hawk-executor-config-grid { gap: 12px; }
+}
+@media (max-width: 490px) {
+  .hawk-config-method .ant-radio-group { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .hawk-config-method .ant-radio-wrapper { padding: 6px; font-size: 12px; justify-content: space-between; gap: 4px; }
+  .hawk-config-flow-row { grid-template-columns: 1fr; }
+}
+@media (max-width: 420px) {
+  .hawk-config-method .ant-radio-wrapper .anticon { display: none; }
 }

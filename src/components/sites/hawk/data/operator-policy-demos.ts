@@ -5,6 +5,7 @@ import type { PipelineDraft } from './mock-pipelines';
 
 export const OPERATOR_DEMO_PROJECT = 234;
 export const OPERATOR_COPY_SOURCE = 'demo-1208-copy-source';
+export const OPERATOR_ACCESS_PATH = '/hawk/stage-map/?operatorDemo=access';
 export const OPERATOR_DEMO_ENTRIES = [
   { title: '算子地图：先查资料，再上线', description: '预选缺少上线资料的算子，看看何时可以在编排中使用。', path: '/hawk/stage-map/?operatorDemo=map' },
   { title: '下线算子：新编排受限，旧流程可用', description: '打开有直接引用和 Flow 引用的草稿，点「发布」查看原因。', path: `/hawk/pipeline/editor/?draft=${DEMO_DRAFT}&operatorDemo=offline` },

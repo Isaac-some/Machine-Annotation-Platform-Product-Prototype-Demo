@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 const loadModule = createRequire(import.meta.url);
 loadModule.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename);
 const R = loadModule('../src/components/sites/hawk/data/executor-runtime.ts');
-const { tickExportJobs, appendCompletedResults } = loadModule('../src/components/sites/hawk/data/delivery.ts');
+const { tickExportJobs } = loadModule('../src/components/sites/hawk/data/delivery.ts');
 const release = w => { for (let i = 0; i < 8 && w.executors[0].runtime.currentIndex === 0; i++) w = R.tickExecutor(tickExportJobs(w), 'test'); return w; };
 const { publishedFlowId } = loadModule('../src/components/sites/hawk/data/mock-pipelines.ts');
 const { draftProjectId, normalizeProjectAssociations } = loadModule('../src/components/sites/hawk/data/workspace-projects.ts');
@@ -100,6 +100,7 @@ test('ending preserves partial progress and prevents later steps from starting',
   const success = w.batches[0].success;
   w = R.changeExecutorState(w, 'test', 'end');
   assert.equal(w.batches[0].success, success); assert.equal(w.batches[1].inputResource, '');
+  assert.equal(w.batches[0].status, '已结束');
   assert.equal(R.tickExecutor(w, 'test'), w); assert.equal(w.executors[0].runtime.state, 'ended');
 });
 test('a failed node pauses the executor before any successor can start', () => {
@@ -107,6 +108,7 @@ test('a failed node pauses the executor before any successor can start', () => {
   w.batches[0].nodes[0].status = '失败';
   w = R.tickExecutor(w, 'test');
   assert.equal(w.executors[0].runtime.state, 'waiting');
+  assert.equal(w.batches[0].status, '已暂停');
   assert.equal(w.batches[1].inputResource, '');
   assert.equal(w.batches[0].progress, 0);
 });
@@ -116,14 +118,31 @@ function finished(settings, counts = { total: 100, success: 90, failed: 10, filt
   let w = R.setExecutorInput(setup(), 'test', 'tos://demo/input.csv', counts.total);
   w.executors[0].settings = { ...DEFAULT_EXECUTOR_SETTINGS, ...settings };
   w = R.changeExecutorState(w, 'test', 'start');
-  Object.assign(w.batches[0], counts, { progress: 100, status: '部分失败' });
-  w.batches[0].nodes.forEach(node => node.status = counts.failed ? '失败' : '已完成');
-  appendCompletedResults(w.batches[0]);
-  return R.tickExecutor(w, 'test');
+  // Failed rows are processing outcomes. Let the runtime finish the nodes normally.
+  Object.assign(w.batches[0], { failed: counts.failed, filtered: counts.filtered });
+  for (let i = 0; i < 20 && w.batches[0].progress < 100; i++) w = R.tickExecutor(w, 'test');
+  assert.equal(w.batches[0].progress, 100);
+  assert.equal(w.batches[0].success, counts.success);
+  return w;
 }
+test('default mode waits for confirmation on a completed batch with failed rows and exports only successes', () => {
+  let w = finished({ mode: 'default' }, { total: 12, success: 9, failed: 2, filtered: 1 });
+  assert.equal(w.executors[0].runtime.state, 'waiting');
+  assert.equal(w.batches[0].status, '已完成');
+  assert.ok(w.batches[0].nodes.every(node => node.status === '已完成'));
+  assert.equal(w.batches[1].status, '初始化');
+  assert.equal(R.canExecutorAction(w, w.executors[0], 'retry'), true);
+  assert.equal(R.changeExecutorState(w, 'test', 'end').batches[0].status, '已完成');
+  w = release(R.changeExecutorState(w, 'test', 'confirm'));
+  assert.equal(w.batches[0].status, '已导出');
+  assert.equal(w.batches[0].failed, 2);
+  assert.equal(w.batches[0].filtered, 1);
+  assert.equal(w.batches[1].total, 9);
+});
 test('rigorous mode waits even at full success and manual confirmation gates export', () => {
   let w = finished({ mode: 'rigorous' }, { total: 100, success: 100, failed: 0, filtered: 0 });
   assert.equal(w.executors[0].runtime.state, 'waiting');
+  assert.equal(w.batches[0].status, '已完成');
   assert.equal(R.canExecutorAction(w, w.executors[0], 'resume'), false);
   assert.equal(R.tickExecutor(w, 'test'), w);
   assert.equal(w.batches[1].inputResource, '');
@@ -154,6 +173,7 @@ test('target retries only failed rows, stops at target and releases successful o
 test('zero retries is honored and exhaustion choices block or release without another attempt', () => {
   const waiting = finished({ mode: 'target', maxRetries: 0, afterRetries: 'wait' });
   assert.equal(waiting.executors[0].runtime.state, 'waiting');
+  assert.equal(waiting.batches[0].status, '已完成');
   assert.equal(waiting.executors[0].runtime.urgent, true);
   assert.equal(waiting.executors[0].runtime.retryCounts, undefined);
   let passing = finished({ mode: 'target', maxRetries: 0, afterRetries: 'continue' });

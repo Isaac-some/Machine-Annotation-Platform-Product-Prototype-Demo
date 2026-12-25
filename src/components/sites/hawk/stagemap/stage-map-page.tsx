@@ -17,10 +17,11 @@ import { groupProjectId } from "../data/workspace-projects";
 import { useDemoAccount } from "../message-center";
 import { declaredWorkflowInputs } from "../data/workflow-input-fields";
 import { operators as editorOperators, domainLabels, isRateField, type ConfigField } from '../../../../../openhandle/app/lib/workflow';
-import { OPERATOR_MAP_KEY, OPERATOR_MAP_EVENT, PREVIEW_OPERATOR, operatorComposeRestriction, readOperatorMap, type PublicationGraph } from '@/lib/operator-publication';
-import { OPERATOR_EDITOR_PATH } from '../data/operator-policy-demos';
+import { OPERATOR_MAP_KEY, OPERATOR_MAP_EVENT, DEMO_WORKFLOW, PREVIEW_OPERATOR, operatorCallRestriction, operatorComposeRestriction, readOperatorMap, type PublicationGraph } from '@/lib/operator-publication';
+import { OPERATOR_EDITOR_PATH, prepareOperatorDemo } from '../data/operator-policy-demos';
 import { publishedGraphKey, workflowListingIssue } from '../data/workflow-publications';
 import styles from "./stage-map.module.css";
+import { SampleInvocation } from "./sample-invocation";
 
 type Metadata = { usage?: string; prerequisite?: string; risks?: string; };
 type LocalOperator = Omit<OperatorRow, 'category'> & Metadata & { category?: OperatorCategory; };
@@ -149,7 +150,8 @@ export function StageMapPage() {
   const workspace = useWorkspace(); const mapStore = useMapStore();
   const account = useDemoAccount();
   const favorites = useWorkflowFavorites(account);
-  const [keyword, setKeyword] = useState(() => searchParams.get("operatorDemo") === "map" ? PREVIEW_OPERATOR : ""); const [domain, setDomain] = useState("全部算子");
+  const accessDemo = searchParams.get("operatorDemo") === "access";
+  const [keyword, setKeyword] = useState(() => accessDemo ? (flowMode ? DEMO_WORKFLOW : PREVIEW_OPERATOR) : searchParams.get("operatorDemo") === "map" ? PREVIEW_OPERATOR : ""); const [domain, setDomain] = useState("全部算子");
   const [days, setDays] = useState<30 | 7>(30); const [status, setStatus] = useState("all"); const [offlineOnly, setOfflineOnly] = useState(false);
   const [selectedId, setSelectedId] = useState(() => searchParams.get("id") ?? String(OPERATORS[0].id));
   const detailRef = useRef<HTMLElement>(null);
@@ -159,6 +161,18 @@ export function StageMapPage() {
   const [listingFlow, setListingFlow] = useState<MapFlow>();
   const [listingForm] = Form.useForm<NonNullable<PipelineDraft["catalogue"]>>();
   const [listingSaving, setListingSaving] = useState(false);
+  useEffect(() => {
+    if (!accessDemo) return;
+    const live = { ...JSON.parse(INITIAL_MAP), ...readOperatorMap(demoStorage.getItem(MAP_KEY)) } as MapStore;
+    // The sample is verified and authorized for its creator, but not listed yet.
+    if (!live.operatorByCode[PREVIEW_OPERATOR]) {
+      saveMap({ ...live, operatorByCode: { ...live.operatorByCode, [PREVIEW_OPERATOR]: {
+        name: "文本字段规范化", description: "去除输入文本首尾的空格，输出规范化文本。",
+        category: "Transform / 数据转换", tags: ["表格与字段处理"],
+      } } });
+    }
+    void prepareOperatorDemo("search").catch(error => msg.error(error.message));
+  }, [accessDemo, msg]);
   const operators = useMemo(() => [...OPERATORS, ...registeredOperators].map(op => ({
     ...op, ...mapStore.operators[String(op.id)], ...mapStore.operatorByCode[op.code],
     online: mapStore.operatorByCode[op.code]?.online ?? mapStore.operators[String(op.id)]?.online ?? op.online,
@@ -235,6 +249,11 @@ export function StageMapPage() {
   const operatorRateFields = selectedDefinition?.config.filter(field => isRateField(field.key)) ?? [];
   const operatorAdvancedFields = selectedDefinition?.config.filter(field => !isRateField(field.key)) ?? [];
   const composeRestriction = selectedOp && operatorComposeRestriction(selectedOp.code);
+  const sampleSelected = accessDemo && (flowMode ? selectedFlow?.id === DEMO_WORKFLOW : selectedOp?.code === PREVIEW_OPERATOR);
+  const sampleDenied = sampleSelected && operatorCallRestriction(PREVIEW_OPERATOR, account);
+  const sampleAvailable = flowMode
+    ? canManageFlow && activeFlow?.status === 'published' && activeFlow.version === 1 && steps.length === 1 && steps[0].data?.operatorId === PREVIEW_OPERATOR
+    : !!selectedDefinition;
   const operatorOnlineMessage = composeRestriction ? "算子已在地图上线" : "算子已上线，可添加到工作流";
   const description = flowMode ? selectedFlow?.description ?? "暂无简介" : selectedOp?.description;
   const linkedFlows = selectedOp ? references(selectedOp) : [];
@@ -270,7 +289,7 @@ export function StageMapPage() {
     setSelectedId(id);
     setDetailTab("basic");
     setFlowIndex(0);
-    router.replace("/hawk/stage-map" + (flowMode ? "/flows" : "") + "?id=" + encodeURIComponent(id), { scroll: false });
+    router.replace("/hawk/stage-map" + (flowMode ? "/flows" : "") + "?id=" + encodeURIComponent(id) + (accessDemo ? "&operatorDemo=access" : ""), { scroll: false });
     const detail = detailRef.current;
     if (!detail) return;
     detail.scrollTop = 0;
@@ -281,7 +300,7 @@ export function StageMapPage() {
       });
     }
   };
-  const switchMode = (mode: "op" | "flow") => { setDetailTab("basic"); setKeyword(""); setDomain("全部算子"); setStatus("all"); setOfflineOnly(false); router.push("/hawk/stage-map" + (mode === "flow" ? "/flows" : "")); };
+  const switchMode = (mode: "op" | "flow") => { setDetailTab("basic"); setKeyword(""); setDomain("全部算子"); setStatus("all"); setOfflineOnly(false); router.push("/hawk/stage-map" + (mode === "flow" ? "/flows" : "") + (accessDemo ? "?operatorDemo=access" : "")); };
   const openEdit = () => {
     form.resetFields();
     if (flowMode && selectedFlow) form.setFieldsValue({ name: selectedFlow.name, description: selectedFlow.description ?? "", usage: mapStore.flowUsage[selectedFlow.id] ?? "" });
@@ -441,8 +460,9 @@ export function StageMapPage() {
           </div>
         </div>
         <div className={styles.actionBar}>
-          {(!flowMode || canManageFlow) && <Button icon={<EditOutlined />} onClick={() => { setListing(false); openEdit(); }}>编辑</Button>}
-          {(!flowMode || (canManageFlow && activeFlow?.status === "published")) && (flowMode && catalogueState === "unlisted"
+          {sampleSelected && <SampleInvocation key={account + code} title={title} flow={flowMode} available={sampleAvailable} online={online} />}
+          {!sampleDenied && (!flowMode || canManageFlow) && <Button icon={<EditOutlined />} onClick={() => { setListing(false); openEdit(); }}>编辑</Button>}
+          {!sampleDenied && (!flowMode || (canManageFlow && activeFlow?.status === "published")) && (flowMode && catalogueState === "unlisted"
             ? <Button aria-label="上线" icon={<PoweroffOutlined />} onClick={changeOnline}>上线</Button>
             : <Popconfirm title={"确认" + (online ? "下线" : "上线") + (flowMode ? "工作流" : "算子") + "？"}
               description={flowMode ? online ? "下线后将移出编排复用目录，仍可用于创建批次。" : "上线后可在编排中作为 Flow 复用。"
@@ -452,6 +472,7 @@ export function StageMapPage() {
               onConfirm={changeOnline} okText="确认" cancelText="取消">
               <Button aria-label={online ? "下线" : "上线"} icon={<PoweroffOutlined />}>{online ? "下线" : "上线"}</Button>
             </Popconfirm>)}
+          {accessDemo && !flowMode && sampleSelected && <Button onClick={() => router.push(OPERATOR_EDITOR_PATH + "&from=operator-access")}>查看编排候选</Button>}
           {!flowMode && selectedOp?.online && !composeRestriction &&
             <Button type="primary" onClick={() => {
               const query = new URLSearchParams({ draft: 'new-' + crypto.randomUUID(), operator: selectedOp.code, from: 'operator-map', mapId: String(selectedOp.id) });
@@ -461,7 +482,8 @@ export function StageMapPage() {
             <Button icon={selectedFavorite ? <StarFilled className={styles.favorite} /> : <StarOutlined />}
               aria-label={selectedFavorite ? "取消收藏" : "收藏"} aria-pressed={!!selectedFavorite} onClick={toggleFavorite}>{selectedFavorite ? "取消收藏" : "收藏"}</Button>}
         </div>
-        {!flowMode && composeRestriction && <p className={styles.composeNote}>{composeRestriction}。</p>}
+        {sampleSelected ? <p className={styles.composeNote}>{sampleDenied || (!sampleAvailable ? "当前版本或依赖不可用" : online ? "已获调用授权，可在手动编排中选用。" : "已获调用授权。上线后可在手动编排中选用。")}</p>
+          : !flowMode && composeRestriction && <p className={styles.composeNote}>{composeRestriction}。</p>}
         </div>
         {!flowMode && selectedOp?.code === PREVIEW_OPERATOR && searchParams.get("operatorDemo") === "map" &&
           <p className={styles.demoLink}><a href={publicAsset(OPERATOR_EDITOR_PATH)}>查看编排候选演示</a></p>}

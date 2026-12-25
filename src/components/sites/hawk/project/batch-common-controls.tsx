@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Alert, Button, InputNumber, Modal, Progress, Select, Space, Switch, Table, Tabs, Typography } from 'antd';
 import { batchIssueDiagnosis, failureDiagnosis, showDiagnosis } from '../diagnoser';
 import type { BatchRow } from '../data/mock-batches';
-import { evaluateAlarm, newAlarm, prepareBatchRetry } from '../data/batch-common';
+import { canRetryBatch, evaluateAlarm, newAlarm, prepareBatchRetry } from '../data/batch-common';
 import { readWorkspace, writeWorkspace } from '../data/local-workspace';
 export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenChange, detailsOpen, onDetailsOpenChange, onLocateNode }: {
   batch: BatchRow;
@@ -31,7 +31,7 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
     setClock(now);
     onUpdate({ alarmDemo: evaluateAlarm(alarm, ratio ?? 0, true, now) });
   };
-  const canPrioritizeRetry = !batch.executorId && ['已暂停', '部分失败'].includes(batch.status) && batch.failed > 0 && !batch.finish && (!batch.retryTask || batch.retryTask.phase === 'done');
+  const canPrioritizeRetry = canRetryBatch(batch);
   return <>
     {batch.retryTask && <div className="hawk-batch-retry-status" aria-live="polite">
       {batch.retryTask.phase === 'preparing' ? <>
@@ -65,7 +65,7 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
       </section>}
     </Modal>
     <Modal title="失败&被过滤记录" open={detailsOpen} destroyOnHidden width={1080} onCancel={() => onDetailsOpenChange(false)} footer={<Space>
-      {canPrioritizeRetry && <Button onClick={() => { onDetailsOpenChange(false); setRetry(true); setError(''); }}>暂停后优先重试失败数据</Button>}
+      {canPrioritizeRetry && <Button onClick={() => { onDetailsOpenChange(false); setRetry(true); setError(''); }}>{batch.status === '已完成' ? '重试失败数据' : '暂停后优先重试失败数据'}</Button>}
       <Button onClick={() => onDetailsOpenChange(false)}>关闭</Button>
     </Space>}>
       <div className="hawk-batch-failure-detail" style={{ marginBottom: 16 }}>

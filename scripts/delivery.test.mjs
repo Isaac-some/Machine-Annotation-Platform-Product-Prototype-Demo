@@ -9,6 +9,9 @@ const D = require('../src/components/sites/hawk/data/delivery.ts');
 const R = require('../src/components/sites/hawk/data/executor-runtime.ts');
 const W = require('../src/components/sites/hawk/data/workspace-runtime.ts');
 const { withDeliveryExamples } = require('../src/components/sites/hawk/data/delivery-examples.ts');
+const { BATCHES, STATUS_PILL, BATCH_STATUS_COLOR } = require('../src/components/sites/hawk/data/mock-batches.ts');
+const { withMessageExamples, withAsyncNoticeExamples } = require('../src/components/sites/hawk/data/message-center.ts');
+const { prepareBatchRetry } = require('../src/components/sites/hawk/data/batch-common.ts');
 const time = value => Date.parse(`2026-11-03T${value}+08:00`);
 const now = time('12:00:00');
 const fixture = () => ({ groups: [], executors: [], projects: [], batches: [{ id: 1, projectId: 234, name: 'Time export', status: '运行中', total: 10, success: 4, failed: 0, filtered: 0, progress: 40, nodes: [], simulation: {}, results: [
@@ -75,7 +78,95 @@ test('failure and retry retain one task, original snapshot, actor and attempts a
   assert.equal(w.exportJobs[0].actor, '测试用户'); assert.equal(JSON.stringify(w.exportJobs[0].members), snapshot);
   assert.equal(w.exportJobs[0].status, 'succeeded'); assert(w.exportJobs[0].attempts[0].error);
 });
-test('no-file finish retains results and can later manually export without a phantom finish record', () => {
+test('batch status filters describe processing and delivery only', () => {
+  const supported = ['初始化', '运行中', '收尾中', '已暂停', '已完成', '已导出', '已结束'].sort();
+  assert.deepEqual(Object.keys(STATUS_PILL).sort(), supported);
+  assert.deepEqual(Object.keys(BATCH_STATUS_COLOR).sort(), supported);
+});
+test('manual snapshots never mark a running or completed batch as delivered', () => {
+  for (const status of ['运行中', '已完成']) {
+    const w = fixture();
+    if (status === '已完成') Object.assign(w.batches[0], { status, total: 6, failed: 2, progress: 100 });
+    const result = complete(D.createExportJob(w, request(), now));
+    assert.equal(result.exportJobs[0].status, 'succeeded');
+    assert.equal(result.batches[0].status, status);
+  }
+});
+test('completed examples count failures and filters toward progress without hiding the failed rows', () => {
+  for (const [id, failed] of [[5742, 190], [5692, 640], [5710, 9], [5733, 96]]) {
+    const batch = BATCHES.find(row => row.id === id);
+    assert.equal(batch.status, '已完成');
+    assert.equal(batch.progress, 100);
+    assert.equal(batch.failed, failed);
+    assert.equal(batch.success + batch.filtered + batch.failed, batch.total);
+  }
+});
+test('retrying the notification example delivery exports batch 5887 and preserves its three failed rows', () => {
+  const base = { groups: [], projects: [{ id: 234, name: 'Demo' }], executors: [], batches: [] };
+  let w = withAsyncNoticeExamples(withMessageExamples(base));
+  const batch = w.batches.find(row => row.id === 5887);
+  const job = w.exportJobs.find(row => row.batchId === batch.id && row.trigger === 'finish');
+  assert.equal(batch.status, '已完成');
+  assert.equal(batch.progress, 100);
+  assert.equal(job.status, 'failed');
+  const failures = structuredClone(batch.failureDetails);
+  assert.equal(failures.length, 3);
+  const retryAt = job.attempts[0].finishedAt + 1000;
+  w = D.retryExportJob(w, job.id, retryAt);
+  for (let i = 1; i <= 6; i++) w = W.tickWorkspace(w, retryAt + i * 1000);
+  const exported = w.batches.find(row => row.id === batch.id);
+  const retried = w.exportJobs.find(row => row.id === job.id);
+  assert.equal(retried.status, 'succeeded');
+  assert.equal(exported.status, '已导出');
+  assert.equal(exported.deliveryResource, retried.resource);
+  assert.equal(exported.success, 9);
+  assert.equal(retried.members.length, exported.success);
+  assert.equal(exported.failed, 3);
+  assert.deepEqual(exported.failureDetails, failures);
+});
+test('retrying failed rows of a completed standalone batch returns to completed and preserves filters', () => {
+  let w = fixture();
+  const batch = w.batches[0];
+  Object.assign(batch, { status: '已完成', progress: 100, total: 7, failed: 2, filtered: 1,
+    nodes: [{ seq: 1, name: 'Processor', status: '已完成' }] });
+  w.batches[0] = prepareBatchRetry(batch, 1);
+  for (let i = 0; i < 12 && w.batches[0].retryTask.phase !== 'done'; i++) w = W.tickWorkspace(w, now + i);
+  const recovered = w.batches[0];
+  assert.equal(recovered.retryTask.phase, 'done');
+  assert.equal(recovered.retryTask.recovered, 2);
+  assert.equal(recovered.status, '已完成');
+  assert.equal(recovered.progress, 100);
+  assert.equal(recovered.success, 6);
+  assert.equal(recovered.filtered, 1);
+  assert.equal(recovered.failed, 0);
+});
+test('processing all rows without a delivery file completes a standalone batch even with failures', () => {
+  let w = D.setDeliveryMode(fixture(), 1, 'none');
+  Object.assign(w.batches[0], { progress: 90, failed: 3, filtered: 2 });
+  w = W.tickWorkspace(w, now);
+  w = W.tickWorkspace(w, now + 1);
+  const batch = w.batches[0];
+  assert.equal(batch.status, '已完成');
+  assert.equal(batch.progress, 100);
+  assert.equal(batch.success, 5);
+  assert.equal(batch.failed, 3);
+  assert.equal(batch.filtered, 2);
+  assert.equal(w.exportJobs, undefined);
+});
+test('rounding 999 of 1000 processed rows cannot finish a batch before its last row', () => {
+  let w = D.setDeliveryMode(fixture(), 1, 'none');
+  Object.assign(w.batches[0], { total: 1000, success: 939, failed: 7, filtered: 3, simulation: { legacySuccess: 935 } });
+  w = W.tickWorkspace(w, now);
+  assert.equal(w.batches[0].success, 989);
+  assert.equal(w.batches[0].progress, 99);
+  assert.equal(w.batches[0].status, '运行中');
+  assert.equal(w.batches[0].finish, undefined);
+  w = W.tickWorkspace(W.tickWorkspace(w, now + 1), now + 2);
+  assert.equal(w.batches[0].success, 990);
+  assert.equal(w.batches[0].progress, 100);
+  assert.equal(w.batches[0].status, '已完成');
+});
+test('stopping early without a file ends the batch and retains results for later manual export', () => {
   let w = D.setDeliveryMode(fixture(), 1, 'none');
   w = W.finishStandaloneBatch(w, 1, now);
   assert.equal(w.batches[0].finish.inFlight, 1);
@@ -162,7 +253,7 @@ test('last step may skip automatic generation while the executor still completes
   w = D.setDeliveryMode(w, ids[2], 'none'); w = R.changeExecutorState(w, 'delivery-demo', 'resume');
   for (let i = 0; i < 50; i++) w = W.tickWorkspace(w, now + i);
   assert.equal(w.executors[0].runtime.state, 'completed');
-  assert.equal(w.batches.find(b => b.id === ids[2]).status, '已结束');
+  assert.equal(w.batches.find(b => b.id === ids[2]).status, '已完成');
   assert(w.batches.find(b => b.id === ids[2]).results.length > 0);
   assert.equal(w.exportJobs.filter(j => j.batchId === ids[2]).length, 0);
 });

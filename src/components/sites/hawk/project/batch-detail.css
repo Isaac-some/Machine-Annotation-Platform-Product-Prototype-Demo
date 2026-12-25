@@ -62,10 +62,17 @@
 .hawk-batch-node-config-link:hover,.hawk-batch-node-config-link:focus-visible,.hawk-batch-node[data-selected=true] .hawk-batch-node-config-link{box-shadow:inset 0 0 0 2px #1677ff}
 .hawk-batch-node .ant-btn{position:relative;z-index:2}
 
-.hawk-batch-diagnosis-history.ant-btn { position: absolute; right: 8px; bottom: 104px; z-index: 4; width: 44px; height: 44px; box-shadow: 0 4px 12px #1677ff35; }
-.hawk-batch-diagnosis-history.ant-btn .anticon { font-size: 22px; }
-
-.hawk-batch-diagnosis-history.ant-btn[data-running="true"]::before { content: ""; position: absolute; inset: -5px; border: 2px solid #91caff; border-right-color: #1677ff; border-radius: 50%; animation: hawk-diagnosis-spin 1.1s linear infinite; }
-.hawk-batch-diagnosis-history.ant-btn[data-unread="true"]::after { content: ""; position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: #ff4d4f; }
+.hawk-batch-diagnosis-history.ant-btn {
+  position: absolute; right: 20px; bottom: 104px; z-index: 4;
+  width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px;
+}
+.hawk-batch-diagnosis-history.ant-btn:not(:disabled):hover { background: transparent; }
+.hawk-batch-diagnosis-history svg {
+  display: block; overflow: visible; filter: drop-shadow(0 3px 5px #3858be24);
+}
+.hawk-batch-diagnosis-history:hover svg { filter: drop-shadow(0 4px 7px #3858be45); }
+.hawk-diagnosis-spinner { animation: hawk-diagnosis-spin 1.1s linear infinite; }
 @keyframes hawk-diagnosis-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .hawk-batch-diagnosis-history.ant-btn[data-running="true"]::before { animation: none; border-style: dashed; } }
+@media (prefers-reduced-motion: reduce) { .hawk-diagnosis-spinner { animation: none; } }
+.hawk-batch-boundary { pointer-events:auto; display:grid; justify-items:center; gap:8px; padding:16px 24px; border-radius:10px; background:white; border:1px solid #dae5f3; box-shadow:0 2px 8px #d7e2f14a; color:#64748b }
+.hawk-batch-boundary strong { font-size:15px; color:#142138 }

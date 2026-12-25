@@ -4,6 +4,7 @@ import { extractSegment, nextGraphVersion, workflowFieldContract, type LocalGrap
 import { blockedOnlineNodes, readCurrentOperatorMap, WORKSPACE_KEY } from '../../../src/lib/operator-publication';
 import { currentPrototypePublisher, type WorkflowPublication } from '../../../src/lib/prototype-account';
 import { resolveWorkflowReference } from './operator-availability';
+import type { PublicationPart, RelayPublication } from './relay-publication';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -12,7 +13,7 @@ type Flow = { id: string; name: string; description: string | null; status: 'pub
 type Group = { project: string; projectId?: number; drafts: Flow[] };
 type Workspace = { groups: Group[]; projects: { id: number; name: string }[]; executors: Record<string, unknown>[] };
 type Publication = { name: string; parts: { name: string; description: string }[] };
-export function LocalPublish({ draftId, title, segments, purpose, onClose, onPublished, onLocateBoundary }: { draftId: string; title: string; purpose?: 'trial'; segments?: { nodeIds: string[]; labels: string[] }[]; onClose: () => void; onPublished: (id?: string) => void; onLocateBoundary?: () => void }) {
+export function LocalPublish({ draftId, title, segments, branchPlan, purpose, onClose, onPublished, onLocateBoundary }: { draftId: string; title: string; purpose?: 'trial'; segments?: PublicationPart[]; branchPlan?: RelayPublication; onClose: () => void; onPublished: (id?: string) => void; onLocateBoundary?: () => void }) {
   const [name, setName] = useState(segments ? `${title}执行器` : title);
   const [parts, setParts] = useState((segments ?? [{ nodeIds: [], labels: [] }]).map((segment, index) => ({ ...segment, name: segments ? (segment.labels[0] || `工作流 ${index + 1}`) : title, description: '' })));
   const [error, setError] = useState('');
@@ -52,9 +53,9 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
       if (!graph) throw new Error('请先保存草稿再发布');
       const blocked = blockedOnlineNodes(graph, readCurrentOperatorMap(), resolveWorkflowReference);
       if (blocked.length) throw new Error(blocked[0].message);
-      const nextGraphs = publishParts.map(part => segments ? extractSegment(graph, part.nodeIds) : graph);
+      const nextGraphs = branchPlan?.map(part => part.subgraph) ?? publishParts.map(part => segments ? extractSegment(graph, part.nodeIds) : graph);
       flows.forEach((flow, index) => {
-        const contract = workflowFieldContract(nextGraphs[index]);
+        const contract = branchPlan?.[index].contract ?? workflowFieldContract(nextGraphs[index]);
         flow.inputs = contract.inputs;
         flow.outputDefinitions = contract.outputDefinitions;
         flow.outputs = contract.outputDefinitions.map(field => field.name);
@@ -62,13 +63,17 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
       const rootSnapshotKey = `${versionPrefix}${rootVersion}`;
       const previous = [...flows.flatMap(flow => ['annotation-demo.graph.' + flow.id, flow.graphKey!].map(key => ({ key, value: demoStorage.getItem(key) }))), ...(segments ? [{ key: rootSnapshotKey, value: demoStorage.getItem(rootSnapshotKey) }] : [])];
       const executorId = segments ? `executor-${stamp}` : undefined;
-      if (executorId) workspace.executors.unshift({ id: executorId, projectId, purpose, sourceDraftId: draftId, name: publishName.trim(), description: publishParts.map(part => part.description).filter(Boolean).join('；'), source: 'canvas', flowIds: flows.map(flow => flow.id), flows, updatedAt: new Date().toISOString() });
+      const links = branchPlan?.flatMap((part, index) => part.parentIndex === undefined ? [] : [{
+        from: flows[part.parentIndex].id, to: flows[index].id, relay: part.relay,
+      }]);
+      const fieldMappings = branchPlan && Object.fromEntries(branchPlan.map((part, index) => [flows[index].id, part.fieldMappings]));
+      if (executorId) workspace.executors.unshift({ id: executorId, links, fieldMappings, projectId, purpose, sourceDraftId: draftId, name: publishName.trim(), description: publishParts.map(part => part.description).filter(Boolean).join('；'), source: 'canvas', flowIds: flows.map(flow => flow.id), flows, updatedAt: new Date().toISOString() });
       try {
         flows.forEach((flow, index) => {
           demoStorage.setItem('annotation-demo.graph.' + flow.id, JSON.stringify(nextGraphs[index]));
           demoStorage.setItem(flow.graphKey!, JSON.stringify(nextGraphs[index]));
         });
-        if (segments) demoStorage.setItem(rootSnapshotKey, JSON.stringify({ ...graph, groupFlowIds: flows.map(flow => flow.publishedId) }));
+        if (segments) demoStorage.setItem(rootSnapshotKey, JSON.stringify({ ...graph, groupFlowIds: flows.map(flow => flow.publishedId), links, fieldMappings }));
         demoStorage.setItem(WORKSPACE_KEY, JSON.stringify(workspace));
       } catch (failure) {
         previous.forEach(item => { if (item.value === null) demoStorage.removeItem(item.key); else demoStorage.setItem(item.key, item.value); });
@@ -93,12 +98,12 @@ export function LocalPublish({ draftId, title, segments, purpose, onClose, onPub
       if (event.data.type === 'hawk:confirm-split-publish' && publication && typeof publication.name === 'string' && Array.isArray(publication.parts) && publication.parts.length === initialParts.length && publication.parts.every(part => typeof part.name === 'string' && typeof part.description === 'string')) handlers.current.publish(publication);
     };
     window.addEventListener('message', receive);
-    window.parent.postMessage({ type: 'hawk:request-split-publish', requestId, title, purpose, parts: initialParts.map(part => ({ name: part.name, description: part.description, labels: part.labels })) }, window.location.origin);
+    window.parent.postMessage({ type: 'hawk:request-split-publish', requestId, title, purpose, parts: initialParts.map(part => ({ name: part.name, description: part.description, labels: part.labels, parentIndex: part.parentIndex, relay: part.relay })) }, window.location.origin);
     return () => window.removeEventListener('message', receive);
   }, [embedded, initialParts, requestId, title, purpose]);
   if (embedded) return null;
   return <div className="p2-local-publish">
-    {segments && <div className="p2-callout warning"><strong>单工作流发布已阻断</strong><p>遍历 TOS 目录会产生多条后续输入，本案例需拆成 {parts.length} 条工作流。顺序来自当前画布，不能在此重新排序。</p><Button variant="outline" size="sm" onClick={onLocateBoundary}>定位阻断节点</Button></div>}
+    {segments && <div className="p2-callout warning"><strong>单工作流发布已阻断</strong><p>{branchPlan ? "分支将分别运行，条件与去向由画布确定。" : "拆分算子会产生多条后续输入，执行顺序由画布确定。"}共 {parts.length} 条工作流。</p><Button variant="outline" size="sm" onClick={onLocateBoundary}>定位阻断节点</Button></div>}
     {segments && <label>执行器名称<Input aria-label="执行器名称" value={name} onChange={event => setName(event.target.value)} /></label>}
     {segments && parts.map((part, index) => <section key={index}><h3>{index + 1}. 工作流</h3><p>{part.labels.join(' → ')}</p><label>工作流名称<Input aria-label={`第${index + 1}段名称`} value={part.name} onChange={event => setParts(parts.map((item, row) => row === index ? { ...item, name: event.target.value } : item))} /></label><label>简介（选填）<Textarea aria-label={`第${index + 1}段简介`} rows={2} value={part.description} onChange={event => setParts(parts.map((item, row) => row === index ? { ...item, description: event.target.value } : item))} /></label></section>)}
     {error && <p className="p2-error" role="alert">{error}</p>}

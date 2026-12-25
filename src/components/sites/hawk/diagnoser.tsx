@@ -167,11 +167,17 @@ function writeRecent(account: AccountId, records: Saved[]) {
 /** Read-only status for the current batch's canvas entry. */
 export function useBatchDiagnosisStatus(projectId: number, batchId: number) {
   const account = useDemoAccount();
-  const [status, setStatus] = useState({ running: false, unread: false });
+  const [status, setStatus] = useState({ running: false, failed: false, unreadCount: 0 });
   useEffect(() => {
     const refresh = () => {
       const records = readRecent(account).filter(item => item.projectId === projectId && item.batchId === batchId);
-      setStatus({ running: records.some(item => item.pending), unread: records.some(item => item.unread && !item.pending) });
+      // Records are newest first. A batch error being diagnosed is not a diagnosis failure.
+      const running = records.some(item => item.pending);
+      setStatus({
+        running,
+        failed: !running && records[0]?.status === 'preparation_failed',
+        unreadCount: records.filter(item => item.unread && !item.pending).length,
+      });
     };
     refresh();
     window.addEventListener(RECORD_EVENT, refresh);

@@ -1,12 +1,13 @@
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import { initializeExecutor, type PublishedGraph } from './executor-runtime';
 
-const names = { branch: '分支目标', total: '总目标 500 条', batch: '整批成本收尾', speed: '速度告警', 'no-history': '速度观察 · 无可比历史' };
+const names = { input: '输入资源与运行方式', branch: '分支目标', total: '总目标 500 条', batch: '整批成本收尾', speed: '速度告警', 'no-history': '速度观察 · 无可比历史' };
 type Scenario = keyof typeof names;
 
 const fields = [{ name: 'tos_path', type: 'string' }];
+const sourceFields = [...fields, { name: 'route_code', type: 'Int' }, { name: 'file_name', type: 'String' }];
 export const phase3Flows: LocalExecutor['flows'] = [
-  { id: 'phase3-a', name: 'A · 视频预处理', outputs: ['tos_path'], outputDefinitions: fields },
+  { id: 'phase3-a', name: 'A · 视频预处理', outputs: sourceFields.map(field => field.name), outputDefinitions: sourceFields },
   { id: 'phase3-b', name: 'B · 片段处理', outputs: ['tos_path'], inputs: [{ ...fields[0], required: true }], outputDefinitions: fields, product: { kind: '视频', unit: '条' } },
   { id: 'phase3-c', name: 'C · 视频质量复核', outputs: ['tos_path'], inputs: [{ ...fields[0], required: true }], outputDefinitions: fields, product: { kind: '视频', unit: '条' } },
 ].map(flow => ({ ...flow, status: 'published', description: '演示工作流', version: 1 }));
@@ -21,17 +22,21 @@ const fixtureFlows: LocalExecutor['flows'] = [
 export function withPhase3Example(workspace: LocalWorkspace, id: string) {
   const scenario = id.replace(/^phase3-/, '') as Scenario;
   if (!Object.hasOwn(names, scenario) || workspace.executors.some(item => item.id === id)) return workspace;
-  const batch = scenario === 'batch';
+  const batch = scenario === 'batch' || scenario === 'input';
+  const source = phase3Flows[0];
   const executor: LocalExecutor = {
     id, description: '演示数据', name: `执行器三期 · ${names[scenario]}`, projectId: 234, source: 'selection',
     flows: phase3Flows, flowIds: phase3Flows.map(flow => flow.id),
-    links: phase3Flows.slice(1).map(flow => ({ from: phase3Flows[0].id, to: flow.id })),
+    links: phase3Flows.slice(1).map((flow, index) => ({
+      from: source.id, to: flow.id,
+      relay: { id: 'phase3-relay', sourceNodeId: source.id, sourceLabel: source.name, field: 'route_code', mode: 'equals', value: String(index) },
+    })),
     fieldMappings: { 'phase3-b': { tos_path: 'tos_path' }, 'phase3-c': { tos_path: 'tos_path' } },
-    input: 'CID://demo/phase3/videos', inputCount: scenario === 'total' ? 500 : 80, resourceType: 'video',
+    input: scenario === 'input' ? undefined : 'CID://demo/phase3/videos', inputCount: scenario === 'total' ? 500 : 80, resourceType: 'video',
     runMode: batch ? 'batch' : 'stream', streamPolicy: batch ? undefined : { maxRetries: 0 },
     branchTargets: scenario === 'branch' ? { 'phase3-b': 8 } : scenario === 'total' ? { 'phase3-b': 100 } : undefined,
     totalTarget: scenario === 'total' ? 500 : undefined,
-    batchCostLimit: batch ? 443 : undefined, referenceUnitCost: 23,
+    batchCostLimit: scenario === 'batch' ? 443 : undefined, referenceUnitCost: 23,
     speedHistory: scenario === 'speed' ? { 'phase3-b': [460, 510, 480] } : undefined,
     phase3Demo: scenario,
   };

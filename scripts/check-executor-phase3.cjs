@@ -96,18 +96,16 @@ async function verifyCreation(page) {
   await shot(page, '01-创建分支');
   await annotated(page, '01-创建分支', [[branchEditor, '1 分支关系编辑'], [page.locator('.hawk-composer-graph-rail'), '2 关系随编辑更新']]);
   await page.getByRole('dialog').getByRole('button', { name: '创建执行器', exact: true }).click();
-  await page.getByRole('button', { name: '输入及执行器配置' }).click();
-  const dialog = page.getByRole('dialog', { name: /^执行器配置/ });
-  await dialog.getByRole('tab', { name: '高级配置' }).click();
-  const bMapping = dialog.getByRole('combobox', { name: 'B · 片段处理 tos_path 来源' });
-  await bMapping.waitFor();
+  await page.getByRole('button', { name: /查看第2步/ }).click();
+  await page.getByRole('button', { name: '字段映射', exact: true }).click();
+  await page.getByRole('combobox', { name: 'B · 片段处理 tos_path 来源' }).waitFor();
   const loaded = await page.evaluate(key => {
-    const w = JSON.parse(localStorage.getItem(key));
+    const w = JSON.parse(window.__hawkDemoMemory.strings.get(key));
     return w.executors.find(executor => executor.id.startsWith('executor-') && executor.flows[0]?.id === 'phase3-a');
   }, store);
   assert.equal(loaded.links.length, 5);
   assert.equal(loaded.fieldMappings['phase3-b'].tos_path, 'tos_path');
-  await page.getByRole('dialog', { name: /^执行器配置/ }).locator('.ant-modal-close').click();
+  await page.keyboard.press('Escape');
 }
 
 async function verifyWorkbench(page) {
@@ -116,20 +114,31 @@ async function verifyWorkbench(page) {
   const point = page.getByRole('button', { name: '定位 C · 视频质量复核' });
   await page.getByRole('button', { name: '输入及执行器配置' }).click();
   const config = page.getByRole('dialog', { name: /^执行器配置/ });
-  await config.getByRole('tab', { name: '高级配置' }).click();
-  await shot(page, '02-字段映射');
-  await annotated(page, '02-字段映射', [[config.locator('.hawk-branch-field').first(), '3 兼容字段原值映射']]);
-  await config.getByRole('tab', { name: '执行设置' }).click();
+  assert.equal(await config.getByRole('tab').count(), 0);
+  assert.equal(await config.getByText('字段映射').count(), 0);
+  await config.getByLabel('合计成品目标', { exact: true }).scrollIntoViewIfNeeded();
   await shot(page, '02b-目标与成本配置');
   await annotated(page, '02b-目标与成本配置', [[config.getByLabel('合计成品目标', { exact: true }), '4 总目标选填']]);
   await config.locator('.ant-modal-close').click();
+  await page.getByRole('button', { name: /查看第2步/ }).click();
+  await page.getByRole('button', { name: '查看节点配置：视频切片' }).click();
+  await page.getByRole('tab', {name:'高级配置'}).click();
+  await page.getByRole('combobox', { name: 'B · 片段处理 tos_path 来源' }).waitFor();
+  await shot(page, '02-字段映射');
+  await annotated(page, '02-字段映射', [[page.locator('.hawk-node-mapping'), '3 兼容字段原值映射']]);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', {name:/分支中继 A/}).click();
+  await page.getByLabel('样本字段值').fill('1');
+  await page.getByRole('button',{name:'预览去向'}).click();
+  await page.getByText('命中 → C · 视频质量复核').waitFor();
+  await page.keyboard.press('Escape');
   await point.hover();
   await page.getByRole('tooltip').getByText('C · 视频质量复核').waitFor();
   await point.click();
   await page.locator('.hawk-executor-batch-caption').getByText('C · 视频质量复核').waitFor();
   await page.mouse.move(700, 100);
   await shot(page, '03-工作台');
-  await annotated(page, '03-工作台', [[page.getByRole('button', { name: '输入及执行器配置' }), '5 映射、目标与控制线'], [page.getByRole('button', { name: '节点运行详情' }), '6 对应工作流控制'], [point, '7 悬浮名称、点击定位']]);
+  await annotated(page, '03-工作台', [[page.getByRole('button', { name: '输入及执行器配置' }), '5 输入、目标与控制线'], [page.getByRole('button', { name: '节点运行详情' }), '6 对应工作流控制'], [point, '7 悬浮名称、点击定位']]);
   await page.getByRole('button', { name: '节点运行详情' }).click();
   await page.getByRole('dialog', { name: '节点运行详情' }).waitFor();
   await page.locator('.ant-drawer-open .hawk-branch-runtime').waitFor();
@@ -141,9 +150,10 @@ async function verifyWorkbench(page) {
   await page.getByRole('button', { name: '知道了' }).click();
   await page.getByRole('button', { name: '批次信息' }).click();
   await page.locator('.hawk-batch-info').getByText('批次 ID').waitFor();
-  await page.getByRole('button', { name: '展开执行器信息' }).click();
-  await shot(page, '03b-展开执行器信息');
-  await annotated(page, '03b-展开执行器信息', [[page.getByRole('button', { name: /查看执行器成本详情/ }), '9 执行器级成本入口'], [page.getByRole('button', { name: /保存为模板|取消此模板/ }), '11 显式保存组合与映射']]);
+  assert.equal(await page.getByRole('button', { name: '展开执行器信息' }).count(),0);
+  await page.getByRole('button', { name: '批次信息' }).click();
+  await shot(page, '03b-执行器信息');
+  await annotated(page, '03b-执行器信息', [[page.getByRole('button', { name: /查看执行器成本详情/ }), '9 执行器级成本入口'], [page.getByRole('button', { name: /保存为模板|取消此模板/ }), '11 显式保存组合与映射']]);
   await page.getByRole('button', { name: /查看执行器成本详情/ }).click();
   await page.getByRole('dialog', { name: '执行器成本详情' }).waitFor();
   await shot(page, '05-执行器成本');
@@ -157,18 +167,18 @@ async function verifyWorkbench(page) {
   await shot(page, '04-运行详情');
   await annotated(page, '04-运行详情', [[pauseBranch, '8 独立暂停当前工作流']]);
   await pauseBranch.click();
-  const before = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).executors.find(e => e.id === 'phase3-branch').branchRun.stages[2].processed, store);
+  const before = await page.evaluate(key => JSON.parse(window.__hawkDemoMemory.strings.get(key)).executors.find(e => e.id === 'phase3-branch').branchRun.stages[2].processed, store);
   await page.waitForTimeout(2600);
-  const after = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).executors.find(e => e.id === 'phase3-branch').branchRun.stages[2].processed, store);
+  const after = await page.evaluate(key => JSON.parse(window.__hawkDemoMemory.strings.get(key)).executors.find(e => e.id === 'phase3-branch').branchRun.stages[2].processed, store);
   assert.equal(after, before);
   await page.getByRole('button', { name: '恢复此工作流', exact: true }).click();
   await page.locator('.ant-drawer-open .ant-drawer-footer button').first().click();
   await page.waitForFunction(key => {
-    const e = JSON.parse(localStorage.getItem(key))?.executors.find(item => item.id === 'phase3-branch');
+    const e = JSON.parse(window.__hawkDemoMemory.strings.get(key))?.executors.find(item => item.id === 'phase3-branch');
     return e?.branchRun?.stages[1].targetReached && e.branchRun.stages[2].products > 8;
   }, store, { timeout: 35_000 });
   await shot(page, '06-分支达标');
-  await annotated(page, '06-分支达标', [[page.locator('.hawk-executor-branch-overview'), '10 B 达标后 C 持续生产']]);
+  await annotated(page, '06-分支达标', [[page.locator('.hawk-executor-queue'), '10 B 达标后 C 持续生产']]);
 }
 
 (async () => {
@@ -176,6 +186,7 @@ async function verifyWorkbench(page) {
   const browser = await chromium.launch({ headless: true, channel: 'chrome' });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await verifyCreation(page);

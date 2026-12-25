@@ -489,19 +489,6 @@
 .p2-route-relay-inspector section { margin-bottom: 0; padding: 0 0 18px; }
 .p2-route-relay-inspector section + section { border-top: 1px solid var(--p2-line); padding-top: 18px; }
 .p2-route-relay-inspector select { font-size: 13px; }
-.p2-relay-routes { display: grid; gap: 8px; }
-.p2-relay-routes > div {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid #e4e7f1;
-  border-radius: 8px;
-  font-size: 13px;
-}
-.p2-relay-routes b { text-align: center; border-radius: 5px; background: #eef0ff; color: #434783; }
-.p2-relay-routes span { overflow-wrap: anywhere; }
 .p2-route-relay-inspector .p2-relay-help,
 .p2-route-relay-inspector .p2-relay-result { margin-top: 10px; font-size: 12px; line-height: 1.6; color: #526176; }
 .p2-relay-preview { display: flex; gap: 8px; }
@@ -532,3 +519,50 @@
 .p2-relay-port-tooltip strong { display: block; color: #344252; }
 .p2-branch-port:hover .p2-relay-port-tooltip,
 .p2-branch-port:focus-within .p2-relay-port-tooltip { opacity: 1; }
+
+.p2-modal:has(.p2-relay-dialog) { width: 464px; }
+.p2-relay-dialog .p2-inspector-scroll { padding: 0; }
+.p2-relay-dialog h3 { margin-bottom: 9px; font-weight: 600; font-size: 14px; color: #344252; }
+.p2-relay-dialog footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--p2-line); gap: 10px; padding-top: 16px; }
+.p2-relay-modes { display: flex; gap: 3px; padding: 3px; background: #f4f6f9; border-radius: 8px; margin-bottom: 12px; }
+.p2-relay-modes button { flex: 1; padding: 6px; border-radius: 6px; font-size: 13px; color: #536274; }
+.p2-relay-modes button[aria-pressed=true] { background: white; color: #1677ff; box-shadow: 0 1px 3px #25354e1a; font-weight: 600; }
+.p2-rule-rows { display: grid; gap: 9px; }
+.p2-rule-rows > div { display: grid; grid-template-columns: minmax(72px, 32%) 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; color: #8a97ac; font-size: 13px; }
+.p2-rule-rows span { color: #364458; overflow-wrap: anywhere; }
+.p2-rule-rows button { display: grid; place-items: center; width: 24px; height: 28px; }
+.p2-rule-rows button:hover { color: #dc413c; }
+.p2-rule-rows input { min-width: 0; }
+.p2-relay-add { margin-top: 10px; }
+.p2-route-relay-inspector select { display: block; width: 100%; height: 34px; border: 1px solid var(--p2-line); padding: 0 8px; border-radius: 6px; background: white; }
+.p2-add-context { margin: 12px 12px 0; padding: 10px 12px; background: #eff6ff; border-radius: 7px; color: #285b8c; font-size: 13px; line-height: 1.6; }
+.p2-add-context button { display: block; color: #116ecd; font-size: 12px; margin-top: 5px; }
+.p2-add-context select { display: block; background: white; border: 1px solid #d9e6f4; border-radius: 6px; height: 32px; margin-top: 8px; padding: 0 6px; width: 100%; }
+.p2-node.is-route-relay .p2-branch-port > span { width: auto; min-width: 21px; max-width: 76px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 0 5px; font-size: 11px; }
+/* The branch button overlaps the node's upper-right corner, so the
+   pointer can travel to it without leaving the node or hitting the wire. */
+.p2-node .p2-node-plus.p2-new-branch {
+  width: auto; height: 26px; left: calc(50% + 28px); top: -14px; z-index: 6;
+  padding: 0 7px; font-size: 12px; border: 1px solid #b2d5fa; border-radius: 6px;
+  white-space: nowrap; box-shadow: 0 2px 5px #166ab412;
+}
+.p2-node .p2-node-plus.p2-new-branch:hover { background: #eef7ff; border-color: #168bff; }
+.p2-node .p2-node-plus.p2-new-branch svg + svg { margin: 0 2px; }
+.p2-node .p2-node-plus.p2-new-branch::before {
+  content: ""; position: absolute; inset: -4px -3px -5px -6px;
+}
+.p2-node.is-flow .p2-node-plus.p2-new-branch { left: calc(50% + 86px); }
+.p2-node-plus:focus-visible { pointer-events: auto; opacity: 1; }
+.p2-node .p2-add-preview { position: absolute; left: calc(50% + 50px); top: -55px; display: flex; gap: 6px; align-items: center; white-space: nowrap; border: 1px dashed #168bff; border-radius: 6px; background: #f3f9ff; color: #146cc4; box-shadow: 0 2px 6px #168bff10; padding: 6px 8px; font-size: 12px; }
+.p2-add-preview::before { content: ""; position: absolute; width: 40px; right: 100%; top: 100%; border-top: 1px dashed #168bff; transform: rotate(-39deg); transform-origin: right; }
+@media (max-height: 880px) {
+  .p2-inspector:has(.p2-route-relay-inspector) > header { padding: 10px 16px; min-height: 52px; }
+  .p2-inspector .p2-route-relay-inspector { padding: 12px 16px; }
+  .p2-route-relay-inspector section { padding-bottom: 10px; }
+  .p2-route-relay-inspector section + section { padding-top: 10px; }
+  .p2-inspector .p2-route-relay-inspector h3 { margin-bottom: 6px; }
+  .p2-rule-rows { gap: 5px; }
+  .p2-relay-modes { margin-bottom: 6px; }
+  .p2-route-relay-inspector .p2-relay-help { margin-top: 6px; }
+  .p2-relay-add { margin-top: 6px; padding: 6px; }
+}
