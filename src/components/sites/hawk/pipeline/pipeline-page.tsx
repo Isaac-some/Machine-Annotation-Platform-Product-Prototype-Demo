@@ -22,6 +22,7 @@ import {
 import { DeleteOutlined, EditOutlined, PlusOutlined, RightOutlined, SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { type PipelineDraft } from "../data/mock-pipelines";
 import { ExecutorComposer, type ExecutorDraft } from "./executor-composer";
+import { recommendedExecutorTemplates } from '../data/executor-topology';
 import { saveExecutor, writeWorkspace, useWorkspace, readWorkspace } from '../data/local-workspace';
 import { workflowDescription } from '../data/executor-topology';
 import { groupProjectId } from '../data/workspace-projects';
@@ -291,6 +292,7 @@ export function PipelinePage() {
         open={executorModalOpen}
         initialFlowId={executorInitialFlow}
         flows={publishedFlows}
+        recommendedTemplates={recommendedExecutorTemplates(publishedFlows)}
         onCancel={() => setExecutorModalOpen(false)}
         onCreated={(executor) => {
           saveExecutor(executor);

@@ -19,7 +19,7 @@ import './executor-workbench.css';
 import { retryStreamStage, toggleStreamStage, streamLimitBlocks } from '../data/executor-streaming';
 import { ExecutorStreamPanel, ExecutorCloneButton } from './executor-stream-panel';
 import { branchCostLimit, branchLimitBlocks, toggleBranchStage } from '../data/executor-branch-run';
-import { mappingIssue, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowLinks, workflowTopology } from '../data/executor-topology';
+import { isExecutorTemplateSaved, mappingIssue, removeExecutorTemplate, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowLinks, workflowTopology } from '../data/executor-topology';
 import { phase3PublishedGraphs, withPhase3Example } from '../data/phase3-examples';
 import { ExecutorBranchMap } from './executor-branch-map';
 import { ExecutorBranchOverview, money } from './executor-branch-settings';
@@ -122,10 +122,18 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const mappingError = branchMode && !runtime?.started ? mappingIssue(executor) : undefined;
   const openInput = () => setSettingsSection('input');
   const saveTemplate = async () => {
+    const saved = isExecutorTemplateSaved(readWorkspace(), id);
+    if (saved) {
+      modal.confirm({ title: '取消此模板？', content: '取消后仍保留当前执行器和已创建副本。', okText: '确认取消', cancelText: '取消', onOk: async () => {
+        if (!await writeWorkspace(removeExecutorTemplate(readWorkspace(), id))) msg.error('取消模板失败，请重试');
+        else msg.success('已取消模板');
+      } });
+      return;
+    }
     try {
       const latest = readWorkspace();
       if (!await writeWorkspace(saveExecutorTemplate(latest, latest.executors.find(item => item.id === id)!))) throw new Error('模板保存失败');
-      msg.success('已保存到项目模板');
+      msg.success('已保存为模板');
     } catch (error) { msg.error(error instanceof Error ? error.message : '模板保存失败'); }
   };
   const changeBranch = async () => {
@@ -222,7 +230,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
 
   return <div className="hawk-executor-workbench">
     {holder}{modalHolder}
-    <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.phase3Demo && <Tag color="gold">模拟数据</Tag>}{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap>{branchMode && executor.projectId && <Button onClick={saveTemplate}>保存为项目模板</Button>}<ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
+    <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.phase3Demo && <Tag color="gold">模拟数据</Tag>}{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap>{executor.projectId && <Button onClick={saveTemplate}>{isExecutorTemplateSaved(workspace, id) ? '取消此模板' : '保存为模板'}</Button>}<ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
     <PinnedPlatformNotice className="hawk-executor-notice" />
     {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态与末端产量，不会发起真实生产。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => { const terminal = batches.at(-1); window.location.assign(pmcReturnUrl(executor.pmcBridge!, { executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready', completed: terminal?.success ?? 0, failed: terminal?.failed ?? 0 })); }}>回传并返回项目中枢</Button>} />}
     {storageError && <Alert type="error" showIcon message={storageError} />}

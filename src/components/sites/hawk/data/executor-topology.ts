@@ -3,7 +3,10 @@ import type { PipelineDraft } from './mock-pipelines';
 
 export type FieldDefinition = { name: string; type: string; required?: boolean };
 export type WorkflowLink = { from: string; to: string };
-export type ExecutorTemplate = Pick<LocalExecutor, 'id' | 'name' | 'projectId' | 'flows' | 'links' | 'fieldMappings'>;
+export type ExecutorTemplate = Pick<LocalExecutor, 'id' | 'name' | 'projectId' | 'flows' | 'links' | 'fieldMappings'> & {
+  description?: string;
+  source?: 'recommended' | 'saved';
+};
 export const MAX_BRANCHES = 5;
 
 export function workflowLinks(executor: Pick<LocalExecutor, 'flows' | 'links'>): WorkflowLink[] {
@@ -106,8 +109,31 @@ export function saveExecutorTemplate(workspace: LocalWorkspace, executor: LocalE
   const links = workflowLinks(executor);
   const issue = topologyIssue(executor.flows, links) ?? mappingIssue(executor, true);
   if (issue) throw new Error(issue);
-  const template: ExecutorTemplate = structuredClone({ id: executor.id, name: executor.name, projectId: executor.projectId, flows: executor.flows, links, fieldMappings: executor.fieldMappings });
+  const template: ExecutorTemplate = structuredClone({ id: executor.id, name: executor.name, description: executor.description, projectId: executor.projectId, flows: executor.flows, links, fieldMappings: executor.fieldMappings, source: 'saved' as const });
   return { ...workspace, executorTemplates: [...(workspace.executorTemplates ?? []).filter(item => item.id !== template.id), template] };
+}
+
+export function removeExecutorTemplate(workspace: LocalWorkspace, executorId: string) {
+  return { ...workspace, executorTemplates: (workspace.executorTemplates ?? []).filter(template => template.id !== executorId) };
+}
+
+export function isExecutorTemplateSaved(workspace: LocalWorkspace, executorId: string) {
+  return (workspace.executorTemplates ?? []).some(template => template.id === executorId);
+}
+
+export function recommendedExecutorTemplates(flows: PipelineDraft[]): ExecutorTemplate[] {
+  const published = flows.filter(flow => flow.status === 'published');
+  if (!published.length) return [];
+  const selected = published.slice(0, Math.min(2, published.length));
+  return [{
+    id: 'recommended-basic-chain',
+    name: '基础串行处理',
+    description: '按顺序运行已发布工作流，适合先完成一条稳定的处理链路。',
+    flows: selected,
+    links: workflowLinks({ flows: selected }),
+    fieldMappings: undefined,
+    source: 'recommended',
+  }];
 }
 
 export function outputTargetIssue(executor: LocalExecutor) {

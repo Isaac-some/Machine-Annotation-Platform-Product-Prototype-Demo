@@ -9,7 +9,7 @@ load.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModul
 const { phase3Flows, withPhase3Example } = load('../src/components/sites/hawk/data/phase3-examples.ts');
 const { canExecutorAction, changeExecutorState, executorBatches } = load('../src/components/sites/hawk/data/executor-runtime.ts');
 const { branchLimitBlocks, toggleBranchStage } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
-const { saveExecutorTemplate, mappedValues, mappingOptions, topologyIssue, workflowTopology, workflowDescription } = load('../src/components/sites/hawk/data/executor-topology.ts');
+const { isExecutorTemplateSaved, removeExecutorTemplate, recommendedExecutorTemplates, saveExecutorTemplate, mappedValues, mappingOptions, topologyIssue, workflowTopology, workflowDescription } = load('../src/components/sites/hawk/data/executor-topology.ts');
 const { tickWorkspace } = load('../src/components/sites/hawk/data/workspace-runtime.ts');
 const { withNoticeHistory, visibleNotices } = load('../src/components/sites/hawk/data/message-center.ts');
 
@@ -47,6 +47,22 @@ test('templates retain version, topology and original typed mapping without inpu
   assert.equal(mappedValues(executor(w), 1, { tos_path: 123 }).tos_path, 123);
   executor(w).fieldMappings = {};
   assert.equal(canExecutorAction(w, executor(w), 'start'), false);
+});
+
+test('template library separates recommended templates from project-owned templates and removes by source executor', () => {
+  const w = fixture('branch');
+  const saved = saveExecutorTemplate(w, executor(w));
+  assert.equal(isExecutorTemplateSaved(saved, executor(w).id), true);
+  assert.equal(saveExecutorTemplate(saved, executor(w)).executorTemplates.length, 1);
+  assert.equal(saved.executorTemplates[0].source, 'saved');
+  assert.equal(saved.executorTemplates[0].description, executor(w).description);
+  const removed = removeExecutorTemplate(saved, executor(w).id);
+  assert.equal(isExecutorTemplateSaved(removed, executor(w).id), false);
+  const recommendations = recommendedExecutorTemplates(phase3Flows);
+  assert.equal(recommendations.length, 1);
+  assert.equal(recommendations[0].source, 'recommended');
+  assert.equal(recommendations[0].flows.length, 2);
+  assert.equal(recommendations[0].flows[0].status, 'published');
 });
 
 test('B stops at its own target while C continues to receive and process its own rows', () => {

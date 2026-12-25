@@ -52,17 +52,36 @@ async function start(page) {
 }
 
 async function verifyCreation(page) {
+  await page.goto(`${base}/hawk/project/detail/?id=234&tab=executors`);
+  await page.getByRole('heading', { name: '项目详情' }).waitFor();
+  await page.getByRole('button', { name: '新建执行器' }).click();
+  await page.getByRole('button', { name: '从模板库创建' }).click();
+  await page.getByRole('heading', { name: '执行器模板库' }).waitFor();
+  await page.getByRole('tab', { name: '推荐模板' }).click();
+  const recommendedCard = page.getByRole('button', { name: /基础串行处理/ });
+  await recommendedCard.click();
+  await page.getByRole('button', { name: '使用此模板' }).waitFor();
+  await page.getByRole('button', { name: '使用此模板' }).click();
+  await page.getByRole('textbox', { name: '执行器名称' }).fill('推荐模板验收样例');
+  await page.getByRole('button', { name: '创建执行器', exact: true }).click();
+  await page.getByRole('heading', { name: '推荐模板验收样例' }).waitFor();
+  await page.getByRole('button', { name: '返回项目' }).click();
+
   await page.goto(path('branch'));
   await page.getByRole('heading', { name: '执行器三期 · 分支目标' }).waitFor();
-  await page.getByRole('button', { name: '保存为项目模板' }).click();
-  await page.getByText('已保存到项目模板', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '保存为模板', exact: true }).click();
+  await page.getByRole('button', { name: '确认保存' }).click();
+  await page.getByText('已保存为模板', { exact: true }).waitFor();
   await page.getByRole('button', { name: '返回项目' }).click();
   await page.getByRole('button', { name: '新建执行器' }).waitFor();
   await shot(page, '00-项目入口');
   await annotated(page, '00-项目入口', [[page.getByRole('button', { name: '新建执行器' }), '0 从已有项目入口创建']]);
   await page.getByRole('button', { name: '新建执行器' }).click();
-  await page.getByRole('combobox', { name: '选择执行器模板' }).click();
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('执行器三期 · 分支目标').click();
+  await page.getByRole('button', { name: '从模板库创建' }).click();
+  await page.getByRole('tab', { name: '我保存的' }).click();
+  await page.getByRole('button', { name: /执行器三期 · 分支目标/ }).click();
+  await page.getByRole('button', { name: '使用此模板' }).click();
+  await page.getByRole('textbox', { name: '执行器名称' }).fill('模板保存复用验收样例');
   const branchEditor = page.getByRole('button', { name: '设置 A · 视频预处理 的分支' });
   for (const name of ['演示工作流 1', '演示工作流 2', '演示工作流 3', '演示工作流 4']) {
     await branchEditor.click();
@@ -124,7 +143,7 @@ async function verifyWorkbench(page) {
   await page.locator('.hawk-batch-info').getByText('批次 ID').waitFor();
   await page.getByRole('button', { name: '展开执行器信息' }).click();
   await shot(page, '03b-展开执行器信息');
-  await annotated(page, '03b-展开执行器信息', [[page.getByRole('button', { name: /查看执行器成本详情/ }), '9 执行器级成本入口'], [page.getByRole('button', { name: '保存为项目模板' }), '11 显式保存组合与映射']]);
+  await annotated(page, '03b-展开执行器信息', [[page.getByRole('button', { name: /查看执行器成本详情/ }), '9 执行器级成本入口'], [page.getByRole('button', { name: /保存为模板|取消此模板/ }), '11 显式保存组合与映射']]);
   await page.getByRole('button', { name: /查看执行器成本详情/ }).click();
   await page.getByRole('dialog', { name: '执行器成本详情' }).waitFor();
   await shot(page, '05-执行器成本');

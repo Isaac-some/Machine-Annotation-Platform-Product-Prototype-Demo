@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Button, Empty, Input, List, Modal, Select, Space, Typography } from "antd";
+import { Button, Empty, Input, List, Modal, Select, Space, Switch, Tabs, Typography } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -37,6 +37,7 @@ function ExecutorComposerDialog({
   onCreated,
   split,
   templates = [],
+  recommendedTemplates = [],
 }: {
   open: boolean;
   initialFlowId?: string;
@@ -45,6 +46,7 @@ function ExecutorComposerDialog({
   onCreated: (executor: ExecutorDraft) => void;
   split?: SplitComposer;
   templates?: ExecutorTemplate[];
+  recommendedTemplates?: ExecutorTemplate[];
 }) {
   const [name, setName] = useState(split ? `${split.title}执行器` : '');
   const [parts, setParts] = useState(split?.parts ?? []);
@@ -52,6 +54,10 @@ function ExecutorComposerDialog({
   const [keyword, setKeyword] = useState("");
   const [error, setError] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const [testCaseEnabled, setTestCaseEnabled] = useState(false);
+  const [mode, setMode] = useState<'manual' | 'library'>('manual');
+  const [libraryTab, setLibraryTab] = useState<'recommended' | 'saved'>('recommended');
+  const [libraryTemplate, setLibraryTemplate] = useState<ExecutorTemplate>();
   const submitted = useRef(false);
   const [selectedIds, setSelectedIds] = useState<string[]>(
     initialFlowId && flows.some((flow) => flow.id === initialFlowId) ? [initialFlowId] : [],
@@ -67,6 +73,8 @@ function ExecutorComposerDialog({
   const [selection, setSelection] = useState<string>();
   const [relation, setRelation] = useState<'add' | 'connect'>();
   const [template, setTemplate] = useState<ExecutorTemplate>();
+  const libraryTemplates = libraryTab === 'recommended' ? recommendedTemplates : templates;
+  const filteredLibraryTemplates = libraryTemplates.filter(item => `${item.name} ${item.description ?? ''}`.toLowerCase().includes(keyword.trim().toLowerCase()));
   const links = customLinks ?? workflowLinks({ flows: selected });
   const pathIsLinear = links.every((edge, i) => edge.from === selected[i]?.id && edge.to === selected[i + 1]?.id);
   const focusRow = (id: string) => {
@@ -117,17 +125,24 @@ function ExecutorComposerDialog({
     if (customLinks && pathIsLinear) setCustomLinks(next.slice(1).map((id, i) => ({ from: next[i], to: id })));
     setSelectedIds(next);
   };
-  const chooseTemplate = (id: string) => {
-    const chosen = templates.find(item => item.id === id);
-    if (!chosen) return;
-    if (chosen.flows.some(item => !flows.some(flow => flow.id === item.id && publishedFlowId(flow) === publishedFlowId(item)))) {
+  const openTemplateLibrary = () => {
+    setMode('library');
+    setLibraryTab('recommended');
+    setLibraryTemplate(undefined);
+    setKeyword('');
+    setError('');
+  };
+  const useLibraryTemplate = () => {
+    if (!libraryTemplate) return;
+    if (libraryTemplate.flows.some(item => !flows.some(flow => flow.id === item.id && publishedFlowId(flow) === publishedFlowId(item)))) {
       setError('模板引用的发布版本不可用，请重新选择工作流');
       return;
     }
-    setTemplate(chosen);
-    setSelectedIds(chosen.flows.map(flow => flow.id));
-    setCustomLinks(workflowLinks(chosen));
-    setName(chosen.name);
+    setTemplate(libraryTemplate);
+    setSelectedIds(libraryTemplate.flows.map(flow => flow.id));
+    setCustomLinks(workflowLinks(libraryTemplate));
+    setMode('manual');
+    setKeyword('');
     setError('');
   };
 
@@ -145,6 +160,7 @@ function ExecutorComposerDialog({
       className={`hawk-executor-composer${split ? ' is-split' : ''}`}
       destroyOnHidden
       okText={split ? '发布工作流并创建执行器' : '创建执行器'}
+      okButtonProps={{ disabled: !split && mode === 'library' }}
       cancelText="取 消"
       onCancel={onCancel}
       onOk={() => {
@@ -187,7 +203,15 @@ function ExecutorComposerDialog({
             <details><summary>工作流简介（可选）</summary><Input.TextArea rows={2} aria-label={`第${index + 1}段简介`} value={part.description} maxLength={240} onChange={event => setParts(current => current.map((item, row) => row === index ? { ...item, description: event.target.value } : item))} /></details>
           </div>
         </li>)}</ol>
-      </div> : <>{templates.length > 0 && <Select aria-label="选择执行器模板" placeholder="使用项目模板" value={template?.id} options={templates.map(item => ({ label: item.name, value: item.id }))} onChange={chooseTemplate} style={{ width: '100%', marginBottom: 12 }} />}<div className="hawk-composer-information"><label><span><span className="hawk-required">*</span> 执行器名称</span><Input aria-label="执行器名称" aria-required aria-invalid={attempted && !name.trim()} status={attempted && !name.trim() ? 'error' : undefined} value={name} onChange={(event) => setName(event.target.value)} placeholder="执行器名称" maxLength={120} />{attempted && !name.trim() && <span className="hawk-composer-field-error" role="alert">请输入执行器名称</span>}</label><label><span>执行器简介（可选）</span><Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={240} placeholder="执行器简介（可选）" /></label></div><div className="hawk-composer-columns">
+      </div> : <>
+        <div className="hawk-composer-information">
+          <label><span><span className="hawk-required">*</span> 执行器名称</span><Input aria-label="执行器名称" aria-required aria-invalid={attempted && !name.trim()} status={attempted && !name.trim() ? 'error' : undefined} value={name} onChange={(event) => setName(event.target.value)} placeholder="执行器名称" maxLength={120} />{attempted && !name.trim() && <span className="hawk-composer-field-error" role="alert">请输入执行器名称</span>}</label>
+          <label><span>执行器简介（可选）</span><Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={240} placeholder="执行器简介（可选）" /></label>
+          <label className="hawk-composer-switch"><span>测试用例</span><Switch aria-label="测试用例" checked={testCaseEnabled} onChange={setTestCaseEnabled} /></label>
+        </div>
+        {mode === 'manual' ? <>
+        <Button className="hawk-template-library-entry" onClick={openTemplateLibrary}>从模板库创建</Button>
+        <div className="hawk-composer-columns">
         <section className="hawk-composer-available">
           <Space direction="vertical" size={12} style={{ width: "100%" }}>
             <Typography.Text strong>已发布工作流</Typography.Text>
@@ -233,7 +257,33 @@ function ExecutorComposerDialog({
             {relation === 'connect' && <Typography.Text type="secondary">连接会替换所选工作流当前的直接上游。</Typography.Text>}
           </div>}
         </section>
-      </div></>}
+        </div></> : <div className="hawk-template-library">
+          <div className="hawk-template-library-header">
+            <Button type="link" onClick={() => { setMode('manual'); setKeyword(''); }}>返回手动创建</Button>
+            <Typography.Title level={5} style={{ margin: 0 }}>执行器模板库</Typography.Title>
+            <span />
+          </div>
+          <Tabs activeKey={libraryTab} onChange={key => { setLibraryTab(key as 'recommended' | 'saved'); setLibraryTemplate(undefined); setKeyword(''); }} items={[{ key: 'recommended', label: '推荐模板' }, { key: 'saved', label: '我保存的' }]} />
+          <Input prefix={<SearchOutlined />} value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="搜索模板名称或简介" allowClear />
+          <div className="hawk-template-library-columns">
+            <div className="hawk-template-library-list">
+              {filteredLibraryTemplates.length ? filteredLibraryTemplates.map(item => <button type="button" key={item.id} className={`hawk-template-card${libraryTemplate?.id === item.id ? ' is-selected' : ''}`} onClick={() => setLibraryTemplate(item)}>
+                <strong>{item.name}</strong>
+                <span>{item.description || '暂无简介'}</span>
+                <small>{item.flows.length} 个工作流</small>
+              </button>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={libraryTab === 'saved' ? '还没有保存的模板' : '暂无推荐模板'} />}
+            </div>
+            <div className="hawk-template-library-preview">
+              {libraryTemplate ? <>
+                <div className="hawk-template-preview-heading"><Typography.Text strong>{libraryTemplate.name}</Typography.Text><Typography.Text type="secondary">{libraryTemplate.flows.length} 个工作流</Typography.Text></div>
+                <Typography.Paragraph type="secondary">{libraryTemplate.description || '暂无简介'}</Typography.Paragraph>
+                <ol>{libraryTemplate.flows.map((flow, index) => <li key={flow.id}><span>{index + 1}</span><div><Typography.Text strong>{flow.name}</Typography.Text><Typography.Text type="secondary">{publishedFlowId(flow)}</Typography.Text><Typography.Text type="secondary">{flow.description || '暂无简介'}</Typography.Text></div></li>)}</ol>
+                <Button type="primary" block onClick={useLibraryTemplate}>使用此模板</Button>
+              </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="从左侧选择模板" />}
+            </div>
+          </div>
+        </div>}
+      </>}
     </Modal>
   );
 }
@@ -246,6 +296,7 @@ export function ExecutorComposer(props: {
   onCreated: (executor: ExecutorDraft) => void;
   split?: SplitComposer;
   templates?: ExecutorTemplate[];
+  recommendedTemplates?: ExecutorTemplate[];
 }) {
   if (!props.open) return null;
   return <ExecutorComposerDialog key={props.split?.requestId ?? props.initialFlowId ?? 'all'} {...props} />;

@@ -10,6 +10,7 @@ import { CREATED_AT_OPTIONS } from "../data/mock-projects";
 import { BATCH_STATUS_COLOR, WORKFLOW_OPTIONS, type BatchRow } from "../data/mock-batches";
 import { ExecutorComposer } from "../pipeline/executor-composer";
 import { publishedFlows, readWorkspace, saveExecutor, useWorkspace, writeWorkspace, matchesCreatedAt, WORKSPACE_KEY } from "../data/local-workspace";
+import { recommendedExecutorTemplates } from '../data/executor-topology';
 import { BatchCreateDialog, CostDialog, ProjectEditDialog, ResourceDialogs } from "./project-dialogs";
 import { ProjectOtherBatches } from './project-other-batches';
 import { ProjectExecutors } from './project-executors';
@@ -117,7 +118,7 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
     </Card>
     {downloadOpen && downloadRows.length > 0 && <BatchDownloadDrawer rows={downloadRows} onClose={() => setDownloadOpen(false)} />}
     <ProjectEditDialog project={project} open={editOpen} onClose={() => setEditOpen(false)} />
-    <ExecutorComposer templates={workspace.executorTemplates?.filter(template => template.projectId === projectId)} open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
+    <ExecutorComposer templates={workspace.executorTemplates?.filter(template => template.projectId === projectId)} recommendedTemplates={executorOpen ? recommendedExecutorTemplates(publishedFlows()) : []} open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
     <BatchCreateDialog key={cloneSource?.id ?? "create"} demo={panel === 'create'} existingFlowDemo={panel === 'existing-batch'} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
     <CostDialog project={project} batch={costBatch} open={costOpen} onClose={() => setCostOpen(false)} />
     <ResourceDialogs projectId={projectId} open={resourceOpen} historyOpen={historyOpen} onClose={() => setResourceOpen(false)} onHistoryClose={() => setHistoryOpen(false)} />
