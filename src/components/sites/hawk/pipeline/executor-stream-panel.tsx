@@ -13,10 +13,10 @@ import { ExecutorSettingRow } from './executor-setting-row';
 const PHASES = { production: '连续生产', draining: '收尾中', review: '等待人工决定', completed: '本次输入已完成' };
 const money = (cents: number) => `¥ ${(cents / 100).toFixed(2)}`;
 
-export function ExecutorCloneButton({ executor }: { executor: LocalExecutor }) {
+export function ExecutorCloneButton({ executor, compact = false }: { executor: LocalExecutor; compact?: boolean }) {
   const query = useSearchParams();
-  const router = useRouter(), [open, setOpen] = useState(query.get('panel') === 'clone'), [name, setName] = useState(`${executor.name} · 克隆`), [config, setConfig] = useState(true), [input, setInput] = useState(false), [error, setError] = useState('');
-  return <><Button aria-label="克隆执行器" icon={<CopyOutlined />} onClick={() => { setError(''); setOpen(true); setName(`${executor.name} · 克隆`); }}>克隆执行器</Button><Modal title="克隆配置预览" open={open} onCancel={() => setOpen(false)} okText="创建新执行器" onOk={() => {
+  const router = useRouter(), [open, setOpen] = useState(!compact && query.get('panel') === 'clone'), [name, setName] = useState(`${executor.name} · 克隆`), [config, setConfig] = useState(true), [input, setInput] = useState(false), [error, setError] = useState('');
+  return <><Button aria-label={compact ? '克隆' : '克隆执行器'} type={compact ? 'link' : 'default'} size={compact ? 'small' : 'middle'} icon={compact ? undefined : <CopyOutlined />} onClick={() => { setError(''); setOpen(true); setName(`${executor.name} · 克隆`); }}>{compact ? '克隆' : '克隆执行器'}</Button><Modal title="克隆配置预览" open={open} onCancel={() => setOpen(false)} okText="创建新执行器" onOk={() => {
     try { const w = readWorkspace(), next = cloneExecutor(w, executor.id, { name, includeInput: input, includeConfiguration: config }); writeWorkspace(next); setOpen(false); router.push(`/hawk/pipeline/executor/?id=${next.executors.at(-1)!.id}`); } catch (e) { setError(e instanceof Error ? e.message : '克隆失败'); }
   }}>
     {error && <Alert type="error" message={error} />}

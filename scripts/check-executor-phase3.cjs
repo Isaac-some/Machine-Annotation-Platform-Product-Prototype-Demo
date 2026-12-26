@@ -51,27 +51,150 @@ async function start(page) {
   await page.getByRole('button', { name: '确认一键运行' }).click();
 }
 
-async function verifyCreation(page) {
+async function verifyTemplateLibrary(page) {
   await page.goto(`${base}/hawk/project/detail/?id=234&tab=executors`);
-  await page.getByRole('heading', { name: '项目详情' }).waitFor();
-  await page.getByRole('button', { name: '新建执行器' }).click();
-  await page.getByRole('button', { name: '从模板库创建' }).click();
-  await page.getByRole('heading', { name: '执行器模板库' }).waitFor();
-  await page.getByRole('tab', { name: '推荐模板' }).click();
-  const recommendedCard = page.getByRole('button', { name: /基础串行处理/ });
-  await recommendedCard.click();
-  await page.getByRole('button', { name: '使用此模板' }).waitFor();
-  await page.getByRole('button', { name: '使用此模板' }).click();
-  await page.getByRole('textbox', { name: '执行器名称' }).fill('推荐模板验收样例');
-  await page.getByRole('button', { name: '创建执行器', exact: true }).click();
-  await page.getByRole('heading', { name: '推荐模板验收样例' }).waitFor();
-  await page.getByRole('button', { name: '返回项目' }).click();
+  const newExecutor = page.getByRole('button', { name: '新建执行器' });
+  const manual = page.getByRole('dialog', { name: '创建执行器' });
+  const library = page.getByRole('dialog', { name: '执行器模板库' });
+  const preview = library.getByRole('region', { name: '执行顺序' });
+  const openLibrary = manual.getByRole('button', { name: '从模板库创建' });
+  const useTemplate = library.getByRole('button', { name: '使用此模板' });
+  const savedTab = library.getByRole('tab', { name: '我保存的' });
+  const search = library.getByRole('textbox', { name: '搜索模板名称或简介' });
+  const create = manual.getByRole('button', { name: '创建执行器', exact: true });
+  const returnToProject = page.getByRole('button', { name: '返回项目' });
+  const row = name => page.getByRole('row').filter({ has: page.getByText(name, { exact: true }) });
+  const checkOrder = async (region, names) => {
+    const flows = region.locator('li');
+    assert.equal(await flows.count(), names.length);
+    for (const [index, name] of names.entries()) {
+      assert.match(await flows.nth(index).innerText(), name);
+      assert.match(await flows.nth(index).innerText(), /flow\.p-10[23]@1/);
+    }
+  };
 
+  await newExecutor.waitFor();
+  const listedExecutors = page.locator('tr[data-row-key]');
+  const initialCount = await listedExecutors.count();
+  await newExecutor.click();
+  assert.equal(await manual.getByRole('switch', { name: '测试用例' }).getAttribute('aria-checked'), 'false');
+  await manual.getByRole('switch', { name: '测试用例' }).click();
+  await manual.getByRole('textbox', { name: '执行器简介' }).fill('端到端验收简介');
+  const archive = manual.locator('.hawk-composer-candidates .ant-list-item').filter({ hasText: '结义名册归档' });
+  await archive.getByRole('button', { name: '添加' }).click();
+  await openLibrary.click();
+  assert.equal(await useTemplate.isDisabled(), true);
+  await preview.getByText('0 个工作流').waitFor();
+  await preview.getByText('从左侧选择模板').waitFor();
+  await savedTab.click();
+  await library.getByText('还没有保存的模板').waitFor();
+  await library.getByRole('tab', { name: '推荐模板' }).click();
+  await search.fill('没有这个模板');
+  await library.getByText('没有匹配的模板').waitFor();
+  await search.fill('名册归档');
+  await library.getByRole('button', { name: /^名册归档/ }).click();
+  await preview.getByText('1 个工作流').waitFor();
+  await checkOrder(preview, [/结义名册归档/]);
+  await search.fill('先统计桃园来客');
+  const chain = library.getByRole('button', { name: /^基础串行处理/ });
+  await chain.click();
+  assert.equal(await chain.getAttribute('aria-pressed'), 'true');
+  assert.equal(await useTemplate.isEnabled(), true);
+  await checkOrder(preview, [/桃园来客统计/, /结义名册归档/]);
+  await shot(page, '模板库-推荐模板');
+  await library.getByRole('button', { name: '返回手动创建' }).click();
+  assert.equal(await manual.getByRole('textbox', { name: '执行器简介' }).inputValue(), '端到端验收简介');
+  assert.equal(await manual.getByRole('switch', { name: '测试用例' }).getAttribute('aria-checked'), 'true');
+  await manual.getByRole('region', { name: '执行顺序（必填）' }).getByText('结义名册归档').waitFor();
+  await openLibrary.click();
+  await library.getByRole('button', { name: /^名册归档/ }).click();
+  await library.getByRole('button', { name: /^取\s*消$/ }).click();
+  await library.waitFor({ state: 'hidden' });
+  assert.equal(await listedExecutors.count(), initialCount);
+
+  await newExecutor.click();
+  await openLibrary.click();
+  await chain.click();
+  await useTemplate.click();
+  await create.click();
+  await manual.getByRole('alert').filter({ hasText: '请输入执行器名称' }).waitFor();
+  const recommendedName = '推荐模板验收样例';
+  await manual.getByRole('textbox', { name: '执行器名称' }).fill(recommendedName);
+  await create.click();
+  await page.getByRole('heading', { name: recommendedName }).waitFor();
+  await returnToProject.click();
+  const recommendedRow = row(recommendedName);
+  await recommendedRow.getByText('待执行').waitFor();
+  await recommendedRow.getByText('0 / 2 已完成').waitFor();
+  assert.equal(await recommendedRow.count(), 1);
+  await recommendedRow.getByText('桃园来客统计 → 结义名册归档').waitFor();
+
+  const sourceName = '模板验收样例';
+  await newExecutor.click();
+  await manual.getByRole('textbox', { name: '执行器名称' }).fill(sourceName);
+  await manual.getByRole('textbox', { name: '执行器简介' }).fill('个人模板复用验收');
+  for (const name of ['结义名册归档', '桃园来客统计']) {
+    await manual.locator('.hawk-composer-candidates .ant-list-item').filter({ hasText: name }).getByRole('button', { name: '添加' }).click();
+  }
+  await create.click();
+  await page.getByRole('heading', { name: sourceName }).waitFor();
+  await returnToProject.click();
+  const sourceRow = row(sourceName);
+  await sourceRow.getByRole('button', { name: '进入执行器' }).waitFor();
+  assert.deepEqual((await sourceRow.getByRole('button').allTextContents()).map(text => text.trim()), ['进入执行器', '保存为模板', '克隆']);
+  await sourceRow.getByRole('button', { name: '克隆', exact: true }).click();
+  const cloneDialog = page.getByRole('dialog', { name: '克隆配置预览' });
+  await cloneDialog.getByRole('button', { name: /^取\s*消$/ }).click();
+
+  const save = sourceRow.getByRole('button', { name: '保存为模板', exact: true });
+  await save.click();
+  await page.getByText('确认将此执行器保存为模板？', { exact: true }).waitFor();
+  await page.locator('.ant-popconfirm:visible').getByRole('button', { name: /^取\s*消$/ }).click();
+  await save.waitFor();
+  await save.click();
+  await page.getByRole('button', { name: '确认保存' }).click();
+  await page.getByText('已保存为模板', { exact: true }).waitFor();
+
+  await newExecutor.click();
+  await openLibrary.click();
+  await savedTab.click();
+  await preview.getByText('0 个工作流').waitFor();
+  await search.fill('个人模板复用验收');
+  const savedCard = library.getByRole('button', { name: /^模板验收样例/ });
+  assert.equal(await savedCard.count(), 1);
+  await savedCard.click();
+  await checkOrder(preview, [/结义名册归档/, /桃园来客统计/]);
+  await shot(page, '模板库-我保存的');
+  await useTemplate.click();
+  const copyName = '模板复用副本';
+  await manual.getByRole('textbox', { name: '执行器名称' }).fill(copyName);
+  await create.click();
+  await page.getByRole('heading', { name: copyName }).waitFor();
+  await returnToProject.click();
+  const copyRow = row(copyName);
+  await copyRow.getByText('0 / 2 已完成').waitFor();
+  await copyRow.getByText('结义名册归档 → 桃园来客统计').waitFor();
+  await sourceRow.getByRole('button', { name: '取消此模板', exact: true }).click();
+  await page.getByRole('button', { name: '确认取消' }).click();
+  await save.waitFor();
+  await sourceRow.getByText('待执行').waitFor();
+  await copyRow.getByText('待执行').waitFor();
+
+  await newExecutor.click();
+  await openLibrary.click();
+  await savedTab.click();
+  await library.getByText('还没有保存的模板').waitFor();
+  await page.reload();
+  await newExecutor.click();
+  await openLibrary.click();
+  await chain.waitFor();
+}
+
+async function verifyCreation(page) {
   await page.goto(path('branch'));
   await page.getByRole('heading', { name: '执行器三期 · 分支目标' }).waitFor();
   await page.getByRole('button', { name: '保存为模板', exact: true }).click();
-  await page.getByRole('button', { name: '确认保存' }).click();
-  await page.getByText('已保存为模板', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '取消此模板', exact: true }).waitFor();
   await page.getByRole('button', { name: '返回项目' }).click();
   await page.getByRole('button', { name: '新建执行器' }).waitFor();
   await shot(page, '00-项目入口');
@@ -97,7 +220,8 @@ async function verifyCreation(page) {
   await annotated(page, '01-创建分支', [[branchEditor, '1 分支关系编辑'], [page.locator('.hawk-composer-graph-rail'), '2 关系随编辑更新']]);
   await page.getByRole('dialog').getByRole('button', { name: '创建执行器', exact: true }).click();
   await page.getByRole('button', { name: /查看第2步/ }).click();
-  await page.getByRole('button', { name: '字段映射', exact: true }).click();
+  await page.getByRole('button', { name: '查看节点配置：视频切片' }).click();
+  await page.getByRole('tab', { name: '高级配置' }).click();
   await page.getByRole('combobox', { name: 'B · 片段处理 tos_path 来源' }).waitFor();
   const loaded = await page.evaluate(key => {
     const w = JSON.parse(window.__hawkDemoMemory.strings.get(key));
@@ -189,9 +313,12 @@ async function verifyWorkbench(page) {
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await verifyCreation(page);
-    await verifyWorkbench(page);
+    await verifyTemplateLibrary(page);
+    if (process.env.EXECUTOR_TEMPLATE_ONLY !== '1') {
+      await verifyCreation(page);
+      await verifyWorkbench(page);
+    }
     assert.deepEqual(errors, []);
-    console.log('Project composer, sixth-branch validation, template mapping, graph navigation, dialogs and independent branch stopping passed.');
+    console.log(process.env.EXECUTOR_TEMPLATE_ONLY === '1' ? 'Executor template library passed.' : 'Executor template library, sixth-branch validation, template mapping, graph navigation, dialogs and independent branch stopping passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

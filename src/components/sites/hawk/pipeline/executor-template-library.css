@@ -1,0 +1,55 @@
+.hawk-template-library {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  gap: 16px;
+}
+
+.hawk-template-browser,
+.hawk-template-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: clamp(250px, 52dvh, 480px);
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.hawk-template-browser .ant-tabs-nav { margin-bottom: 8px; }
+.hawk-template-preview { background: #fafcff; }
+.hawk-template-preview header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding-bottom: 10px; }
+.hawk-template-preview h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.hawk-template-required { color: #ff4d4f; }
+.hawk-template-preview header > span { color: #8c8c8c; font-size: 12px; }
+.hawk-template-cards, .hawk-template-preview ol { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.hawk-template-cards { display: grid; align-content: start; gap: 8px; }
+.hawk-template-card {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  color: #262626;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.hawk-template-card:hover, .hawk-template-card:focus-visible { border-color: #69b1ff; }
+.hawk-template-card[aria-pressed="true"] { border-color: #1677ff; background: #e6f4ff; }
+.hawk-template-card-title { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.hawk-template-card-title .anticon { color: #1677ff; }
+.hawk-template-description, .hawk-template-count { color: #595959; font-size: 12px; }
+.hawk-template-preview > .ant-empty { display: grid; align-content: center; flex: 1; }
+.hawk-template-preview ol { display: grid; align-content: start; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.hawk-template-preview li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 10px; border: 1px solid #d9e7fb; border-radius: 6px; background: #fff; }
+.hawk-template-position { display: grid; place-items: center; align-self: start; width: 24px; height: 24px; border-radius: 6px; background: #e6f4ff; color: #1677ff; font-weight: 600; }
+.hawk-template-preview li > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.hawk-template-preview li > div > span { font-size: 12px; color: #595959; }
+
+@media (max-width: 680px) {
+  .hawk-template-library { grid-template-columns: minmax(0, 1fr); }
+  .hawk-template-browser { height: 284px; }
+  .hawk-template-preview { height: 168px; }
+}

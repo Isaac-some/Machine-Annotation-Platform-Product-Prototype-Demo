@@ -192,18 +192,18 @@ export function isExecutorTemplateSaved(workspace: LocalWorkspace, executorId: s
 }
 
 export function recommendedExecutorTemplates(flows: PipelineDraft[]): ExecutorTemplate[] {
-  const published = flows.filter(flow => flow.status === 'published');
-  if (!published.length) return [];
-  const selected = published.slice(0, Math.min(2, published.length));
-  return [{
-    id: 'recommended-basic-chain',
-    name: '基础串行处理',
-    description: '按顺序运行已发布工作流，适合先完成一条稳定的处理链路。',
-    flows: selected,
-    links: workflowLinks({ flows: selected }),
-    fieldMappings: undefined,
-    source: 'recommended',
-  }];
+  const definitions = [
+    { id: 'recommended-basic-chain', name: '基础串行处理', description: '先统计桃园来客，再归档结义名册。', flowIds: ['p-103', 'p-102'] },
+    { id: 'recommended-archive', name: '名册归档', description: '整理并归档结义名册。', flowIds: ['p-102'] },
+  ];
+  const available = new Map(flows.filter(flow => flow.status === 'published').map(flow => [flow.id, flow]));
+  return definitions.flatMap(({ flowIds, ...template }): ExecutorTemplate[] => {
+    const published = flowIds.map(id => available.get(id)).filter(flow => flow !== undefined);
+    if (published.length !== flowIds.length) return [];
+    const links = workflowLinks({ flows: published });
+    if (incompatibleInput(published, links)) return [];
+    return [{ ...template, flows: published, links, source: 'recommended' }];
+  });
 }
 
 export function outputTargetIssue(executor: LocalExecutor) {

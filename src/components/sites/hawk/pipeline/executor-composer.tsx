@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Button, Empty, Input, List, Modal, Select, Space, Switch, Tabs, Typography } from "antd";
+import { Button, Empty, Input, List, Modal, Select, Space, Typography } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -14,6 +14,8 @@ import { publishedFlowId, type PipelineDraft } from "../data/mock-pipelines";
 
 import { incompatibleInput, topologyIssue, workflowDisplayOrder, workflowTopology, workflowLinks, type ExecutorTemplate, type WorkflowLink, type RelayRule } from '../data/executor-topology';
 import { ExecutorBranchMap } from './executor-branch-map';
+import { ExecutorCreationForm } from './executor-creation-form';
+import { ExecutorTemplateLibrary, type TemplateTab } from './executor-template-library';
 import { conditionLabel, ExecutorRelay } from './executor-relay';
 import type { LocalExecutor } from '../data/local-workspace';
 import './executor-composer.css';
@@ -58,8 +60,9 @@ function ExecutorComposerDialog({
   const [attempted, setAttempted] = useState(false);
   const [testCaseEnabled, setTestCaseEnabled] = useState(false);
   const [mode, setMode] = useState<'manual' | 'library'>('manual');
-  const [libraryTab, setLibraryTab] = useState<'recommended' | 'saved'>('recommended');
-  const [libraryTemplate, setLibraryTemplate] = useState<ExecutorTemplate>();
+  const [libraryTab, setLibraryTab] = useState<TemplateTab>('recommended');
+  const [templateKeyword, setTemplateKeyword] = useState('');
+  const [libraryTemplateId, setLibraryTemplateId] = useState<string>();
   const submitted = useRef(false);
   const [executorId] = useState(() => 'executor-' + Date.now());
   const [selectedIds, setSelectedIds] = useState<string[]>(
@@ -84,7 +87,7 @@ function ExecutorComposerDialog({
   const [relation, setRelation] = useState<'add' | 'connect'>();
   const [template, setTemplate] = useState<ExecutorTemplate>();
   const libraryTemplates = libraryTab === 'recommended' ? recommendedTemplates : templates;
-  const filteredLibraryTemplates = libraryTemplates.filter(item => `${item.name} ${item.description ?? ''}`.toLowerCase().includes(keyword.trim().toLowerCase()));
+  const libraryTemplate = libraryTemplates.find(item => item.id === libraryTemplateId);
   const links = customLinks ?? workflowLinks({ flows: selected });
   const topology = workflowTopology({ flows: selected, links });
   const ordered = workflowDisplayOrder(topology).map(index => selected[index]);
@@ -162,11 +165,15 @@ function ExecutorComposerDialog({
   const openTemplateLibrary = () => {
     setMode('library');
     setLibraryTab('recommended');
-    setLibraryTemplate(undefined);
-    setKeyword('');
+    setLibraryTemplateId(undefined);
+    setTemplateKeyword('');
     setError('');
   };
-  const useLibraryTemplate = () => {
+  const returnToManual = () => {
+    setMode('manual');
+    setError('');
+  };
+  const applyLibraryTemplate = () => {
     if (!libraryTemplate) return;
     if (libraryTemplate.flows.some(item => !flows.some(flow => flow.id === item.id && publishedFlowId(flow) === publishedFlowId(item)))) {
       setError('模板引用的发布版本不可用，请重新选择工作流');
@@ -174,10 +181,10 @@ function ExecutorComposerDialog({
     }
     setTemplate(libraryTemplate);
     setSelectedIds(libraryTemplate.flows.map(flow => flow.id));
-    setCustomLinks(workflowLinks(libraryTemplate));
-    setMode('manual');
-    setKeyword('');
-    setError('');
+    updateLinks(workflowLinks(libraryTemplate));
+    setSelection(undefined);
+    setRelation(undefined);
+    returnToManual();
   };
 
   return (
@@ -185,19 +192,26 @@ function ExecutorComposerDialog({
       title={
         <Space>
           <ThunderboltOutlined style={{ color: "#1677ff" }} />
-          <span>{split ? '发布并创建执行器' : '创建执行器'}</span>
+          <span>{split ? '发布并创建执行器' : mode === 'library' ? '执行器模板库' : '创建执行器'}</span>
         </Space>
       }
       open={open}
-      width={split ? 640 : 920}
+      width={split ? 640 : 1100}
       centered
       className={`hawk-executor-composer${split ? ' is-split' : ''}`}
       destroyOnHidden
-      okText={split ? '发布工作流并创建执行器' : '创建执行器'}
-      okButtonProps={{ disabled: !split && mode === 'library' }}
+      okText={split ? '发布工作流并创建执行器' : mode === 'library' ? '使用此模板' : '创建执行器'}
+      okButtonProps={{ disabled: !split && mode === 'library' && !libraryTemplate }}
+      footer={split ? undefined : buttons => <div className="hawk-composer-footer">
+        <Button onClick={mode === 'library' ? returnToManual : openTemplateLibrary}>
+          {mode === 'library' ? '返回手动创建' : '从模板库创建'}
+        </Button>
+        <div>{buttons}</div>
+      </div>}
       cancelText="取 消"
       onCancel={onCancel}
       onOk={() => {
+        if (!split && mode === 'library') { applyLibraryTemplate(); return; }
         setAttempted(true);
         if (split) {
           if (!name.trim() || parts.some(part => !part.name.trim())) return;
@@ -220,13 +234,13 @@ function ExecutorComposerDialog({
           flowIds: ordered.map(flow => flow.id),
           flows: ordered,
           // Plain chains retain serial pause/retry, alarms, and streaming semantics.
-          links: pathIsLinear && !ordered.slice(1).some(flow => flow.inputs?.length) ? undefined : links,
+          links: pathIsLinear && !links.some(link => link.relay) && !ordered.slice(1).some(flow => flow.inputs?.length) ? undefined : links,
           fieldMappings: inherited,
         }); } catch { submitted.current = false; setError('未能应用于本次演示，请重试。已填内容会保留。'); }
       }}
     >
       <Typography.Paragraph type="secondary" style={{ marginBottom: 14 }}>
-        {split ? (isForked ? '画布将生成 ' + parts.length + ' 个批次。分支中继按条件分流，不单独生成批次。' : '当前画布需拆成 ' + parts.length + ' 条工作流。拆分算子会产生多条后续输入，只有通过执行器才能按顺序串联运行。') + (split.purpose === 'trial' ? '本次创建试跑执行器，用于验证完整链路。' : '') + (split.projectName ? '创建后可在「' + split.projectName + '」的' + (split.purpose === 'trial' ? '其他批次' : '执行器') + '页签查看。' : '') : '选择已发布的工作流并设置串联或分支。创建后在详情中配置字段和运行规则。'}
+        {split ? (isForked ? '画布将生成 ' + parts.length + ' 个批次。分支中继按条件分流，不单独生成批次。' : '当前画布需拆成 ' + parts.length + ' 条工作流。拆分算子会产生多条后续输入，只有通过执行器才能按顺序串联运行。') + (split.purpose === 'trial' ? '本次创建试跑执行器，用于验证完整链路。' : '') + (split.projectName ? '创建后可在「' + split.projectName + '」的' + (split.purpose === 'trial' ? '其他批次' : '执行器') + '页签查看。' : '') : mode === 'library' ? '选择模板并预览执行顺序，确认后在当前项目创建执行器。' : '选择已发布工作流并设置执行顺序或分支，创建后配置本次输入和执行设置。'}
       </Typography.Paragraph>
       {(error || split?.error) && <Typography.Paragraph type="danger" role="alert">{error || split?.error}</Typography.Paragraph>}
       {split ? <div className="hawk-split-composer">
@@ -241,13 +255,11 @@ function ExecutorComposerDialog({
           </div>
         </li>)}</ol>
       </div> : <>
-        <div className="hawk-composer-information">
-          <label><span><span className="hawk-required">*</span> 执行器名称</span><Input aria-label="执行器名称" aria-required aria-invalid={attempted && !name.trim()} status={attempted && !name.trim() ? 'error' : undefined} value={name} onChange={(event) => setName(event.target.value)} placeholder="执行器名称" maxLength={120} />{attempted && !name.trim() && <span className="hawk-composer-field-error" role="alert">请输入执行器名称</span>}</label>
-          <label><span>执行器简介（可选）</span><Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={240} placeholder="执行器简介（可选）" /></label>
-          <label className="hawk-composer-switch"><span>测试用例</span><Switch aria-label="测试用例" checked={testCaseEnabled} onChange={setTestCaseEnabled} /></label>
-        </div>
-        {mode === 'manual' ? <>
-        <Button className="hawk-template-library-entry" onClick={openTemplateLibrary}>从模板库创建</Button>
+        <ExecutorCreationForm
+          name={name} description={description} testCase={testCaseEnabled} invalidName={attempted && !name.trim()}
+          onNameChange={setName} onDescriptionChange={setDescription} onTestCaseChange={setTestCaseEnabled}
+        />
+        {mode === 'manual' ?
         <div className="hawk-composer-columns">
         <section className="hawk-composer-available">
           <Space direction="vertical" size={12} style={{ width: "100%" }}>
@@ -294,32 +306,17 @@ function ExecutorComposerDialog({
             {relation === 'connect' && <Typography.Text type="secondary">连接会替换所选工作流当前的直接上游。</Typography.Text>}
           </div>}
         </section>
-        </div></> : <div className="hawk-template-library">
-          <div className="hawk-template-library-header">
-            <Button type="link" onClick={() => { setMode('manual'); setKeyword(''); }}>返回手动创建</Button>
-            <Typography.Title level={5} style={{ margin: 0 }}>执行器模板库</Typography.Title>
-            <span />
-          </div>
-          <Tabs activeKey={libraryTab} onChange={key => { setLibraryTab(key as 'recommended' | 'saved'); setLibraryTemplate(undefined); setKeyword(''); }} items={[{ key: 'recommended', label: '推荐模板' }, { key: 'saved', label: '我保存的' }]} />
-          <Input prefix={<SearchOutlined />} value={keyword} onChange={event => setKeyword(event.target.value)} placeholder="搜索模板名称或简介" allowClear />
-          <div className="hawk-template-library-columns">
-            <div className="hawk-template-library-list">
-              {filteredLibraryTemplates.length ? filteredLibraryTemplates.map(item => <button type="button" key={item.id} className={`hawk-template-card${libraryTemplate?.id === item.id ? ' is-selected' : ''}`} onClick={() => setLibraryTemplate(item)}>
-                <strong>{item.name}</strong>
-                <span>{item.description || '暂无简介'}</span>
-                <small>{item.flows.length} 个工作流</small>
-              </button>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={libraryTab === 'saved' ? '还没有保存的模板' : '暂无推荐模板'} />}
-            </div>
-            <div className="hawk-template-library-preview">
-              {libraryTemplate ? <>
-                <div className="hawk-template-preview-heading"><Typography.Text strong>{libraryTemplate.name}</Typography.Text><Typography.Text type="secondary">{libraryTemplate.flows.length} 个工作流</Typography.Text></div>
-                <Typography.Paragraph type="secondary">{libraryTemplate.description || '暂无简介'}</Typography.Paragraph>
-                <ol>{libraryTemplate.flows.map((flow, index) => <li key={flow.id}><span>{index + 1}</span><div><Typography.Text strong>{flow.name}</Typography.Text><Typography.Text type="secondary">{publishedFlowId(flow)}</Typography.Text><Typography.Text type="secondary">{flow.description || '暂无简介'}</Typography.Text></div></li>)}</ol>
-                <Button type="primary" block onClick={useLibraryTemplate}>使用此模板</Button>
-              </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="从左侧选择模板" />}
-            </div>
-          </div>
-        </div>}
+        </div> : <ExecutorTemplateLibrary
+          tab={libraryTab}
+          onTabChange={tab => { setLibraryTab(tab); setLibraryTemplateId(undefined); setTemplateKeyword(''); setError(''); }}
+          keyword={templateKeyword}
+          onKeywordChange={value => { setTemplateKeyword(value); setLibraryTemplateId(undefined); setError(''); }}
+          templates={libraryTemplates.map(item => ({
+            ...item, flows: item.flows.map(flow => ({ ...flow, versionLabel: publishedFlowId(flow) })),
+          }))}
+          selectedId={libraryTemplateId}
+          onSelect={id => { setLibraryTemplateId(id); setError(''); }}
+        />}
       </>}
       {relaySource && <ExecutorRelay from={relaySource} flows={selected} links={links}
         onClose={() => setRelaySource(undefined)} onSave={setCustomLinks} />}

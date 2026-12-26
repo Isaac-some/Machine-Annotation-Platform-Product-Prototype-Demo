@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 const load = createRequire(import.meta.url);
 load.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename);
+const { PIPELINE_GROUPS } = load('../src/components/sites/hawk/data/mock-pipelines.ts');
 const { phase3Flows, withPhase3Example } = load('../src/components/sites/hawk/data/phase3-examples.ts');
 const { canExecutorAction, changeExecutorState, executorBatches } = load('../src/components/sites/hawk/data/executor-runtime.ts');
 const { branchLimitBlocks, toggleBranchStage } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
@@ -58,11 +59,11 @@ test('template library separates recommended templates from project-owned templa
   assert.equal(saved.executorTemplates[0].description, executor(w).description);
   const removed = removeExecutorTemplate(saved, executor(w).id);
   assert.equal(isExecutorTemplateSaved(removed, executor(w).id), false);
-  const recommendations = recommendedExecutorTemplates(phase3Flows);
-  assert.equal(recommendations.length, 1);
-  assert.equal(recommendations[0].source, 'recommended');
-  assert.equal(recommendations[0].flows.length, 2);
-  assert.equal(recommendations[0].flows[0].status, 'published');
+  const available = PIPELINE_GROUPS.flatMap(group => group.drafts);
+  const recommendations = recommendedExecutorTemplates(available);
+  assert.deepEqual(recommendations.map(template => template.flows.map(flow => flow.id)), [['p-103', 'p-102'], ['p-102']]);
+  assert.ok(recommendations.every(template => template.source === 'recommended'));
+  assert.deepEqual(recommendedExecutorTemplates(available.filter(flow => flow.id !== 'p-103')), [recommendations[1]]);
 });
 
 test('B stops at its own target while C continues to receive and process its own rows', () => {

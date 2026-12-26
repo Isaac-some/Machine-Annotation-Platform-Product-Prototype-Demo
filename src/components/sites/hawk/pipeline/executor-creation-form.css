@@ -1,0 +1,13 @@
+.hawk-executor-creation-form { display: grid; grid-template-columns: minmax(0, 336fr) minmax(0, 520fr) minmax(100px, 160fr); gap: 16px; margin-bottom: 12px; }
+.hawk-executor-creation-form label, .hawk-executor-test-case { display: grid; align-content: start; justify-items: start; gap: 8px; min-width: 0; font-size: 14px; }
+.hawk-executor-test-case .anticon-info-circle { color: #8c8c8c; }
+.hawk-executor-creation-form .hawk-required { color: #ff4d4f; }
+.hawk-composer-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hawk-composer-footer > div { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.hawk-composer-footer > div > .ant-btn + .ant-btn { margin-inline-start: 0; }
+
+@media (max-width: 680px) {
+  .hawk-executor-creation-form { grid-template-columns: minmax(0, 1fr); }
+  .hawk-executor-test-case { display: flex; align-items: center; gap: 12px; }
+  .hawk-composer-footer { flex-wrap: wrap; }
+}

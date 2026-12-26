@@ -2,11 +2,12 @@
 
 import { useState } from 'react';
 import { useRouter } from "@/lib/demo-navigation";
-import { Button, Input, Modal, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Input, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { readWorkspace, useWorkspace, writeWorkspace, type LocalExecutor } from '../data/local-workspace';
 import { isExecutorTemplateSaved, removeExecutorTemplate, saveExecutorTemplate, workflowDescription } from '../data/executor-topology';
 import { executorSettings } from '../data/executor-settings';
+import { ExecutorCloneButton } from '../pipeline/executor-stream-panel';
 
 const states = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' };
 
@@ -14,7 +15,6 @@ export function ProjectExecutors({ projectId }: { projectId: number }) {
   const router = useRouter();
   const workspace = useWorkspace();
   const [keyword, setKeyword] = useState('');
-  const [modal, modalHolder] = Modal.useModal();
   const [msg, messageHolder] = message.useMessage();
   const rows = workspace.executors.filter(executor => executor.purpose !== 'trial' && executor.projectId === projectId && `${executor.name} ${executor.id}`.toLowerCase().includes(keyword.trim().toLowerCase()));
   const columns: ColumnsType<LocalExecutor> = [
@@ -32,23 +32,29 @@ export function ProjectExecutors({ projectId }: { projectId: number }) {
     } },
     { title: '操作', fixed: 'right', width: 230, render: (_, executor) => {
       const saved = isExecutorTemplateSaved(workspace, executor.id);
-      const toggleTemplate = () => {
-        if (saved) {
-          modal.confirm({ title: '取消此模板？', content: '取消后仍保留当前执行器和已创建副本。', okText: '确认取消', cancelText: '取消', onOk: async () => {
-            if (!await writeWorkspace(removeExecutorTemplate(readWorkspace(), executor.id))) { msg.error('取消模板失败，请重试'); return; }
-            msg.success('已取消模板');
-          } });
-          return;
-        }
-        modal.confirm({ title: '确认将此执行器保存为模板？', content: '保存后可在“我保存的”中复用当前执行器的工作流顺序和字段映射。', okText: '确认保存', cancelText: '取消', onOk: async () => {
-          try {
-            if (!await writeWorkspace(saveExecutorTemplate(readWorkspace(), executor))) throw new Error('模板保存失败');
-            msg.success('已保存为模板');
-          } catch (error) { msg.error(error instanceof Error ? error.message : '模板保存失败'); }
-        } });
+      const toggleTemplate = async () => {
+        try {
+          const current = readWorkspace();
+          const source = current.executors.find(item => item.id === executor.id && item.projectId === projectId);
+          if (!source) throw new Error('执行器已不可用');
+          const next = saved ? removeExecutorTemplate(current, source.id) : saveExecutorTemplate(current, source);
+          if (!await writeWorkspace(next)) throw new Error(saved ? '取消模板失败，请重试' : '模板保存失败，请重试');
+          msg.success(saved ? '已取消模板' : '已保存为模板');
+        } catch (error) { msg.error(error instanceof Error ? error.message : '模板操作失败'); }
       };
-      return <Space size={0}><Button type="link" style={{ paddingInline: 3 }} onClick={toggleTemplate}>{saved ? '取消此模板' : '保存为模板'}</Button><Button type="link" style={{ paddingInline: 3 }} onClick={() => router.push('/hawk/pipeline/executor?id=' + encodeURIComponent(executor.id))}>打开执行器</Button></Space>;
+      return <Space size={0}>
+        <Button type="link" size="small" style={{ paddingInline: 3 }} onClick={() => router.push('/hawk/pipeline/executor?id=' + encodeURIComponent(executor.id))}>进入执行器</Button>
+        <Popconfirm
+          title={saved ? '确认取消此模板？' : '确认将此执行器保存为模板？'}
+          okText={saved ? '确认取消' : '确认保存'}
+          cancelText="取消"
+          onConfirm={toggleTemplate}
+        >
+          <Button type="link" size="small" style={{ paddingInline: 3 }}>{saved ? '取消此模板' : '保存为模板'}</Button>
+        </Popconfirm>
+        <ExecutorCloneButton executor={executor} compact />
+      </Space>;
     } },
   ];
-  return <section aria-label="项目执行器列表">{modalHolder}{messageHolder}<Input.Search allowClear aria-label="搜索项目执行器" placeholder="搜索执行器名称或 ID" value={keyword} onChange={event => setKeyword(event.target.value)} style={{ width: 300, maxWidth: '100%', marginBottom: 16 }} /><Table<LocalExecutor> rowKey="id" dataSource={rows} columns={columns} scroll={{ x: 1320 }} pagination={{ pageSize: 10, hideOnSinglePage: true }} locale={{ emptyText: '当前项目还没有执行器' }} /></section>;
+  return <section aria-label="项目执行器列表">{messageHolder}<Input.Search allowClear aria-label="搜索项目执行器" placeholder="搜索执行器名称或 ID" value={keyword} onChange={event => setKeyword(event.target.value)} style={{ width: 300, maxWidth: '100%', marginBottom: 16 }} /><Table<LocalExecutor> rowKey="id" dataSource={rows} columns={columns} scroll={{ x: 1320 }} pagination={{ pageSize: 10, hideOnSinglePage: true }} locale={{ emptyText: '当前项目还没有执行器' }} /></section>;
 }
