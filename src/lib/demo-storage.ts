@@ -38,14 +38,21 @@ function notifyOtherFrames(key: string, oldValue: string | null, newValue: strin
 }
 
 export const demoStorage = {
-  get length() { return memory()?.strings.size ?? 0; },
-  key(index: number) { return [...(memory()?.strings.keys() ?? [])][index] ?? null; },
-  getItem(key: string) { return memory()?.strings.get(key) ?? null; },
+  get length() {
+    try { return window.localStorage.length; } catch { return memory()?.strings.size ?? 0; }
+  },
+  key(index: number) {
+    try { return window.localStorage.key(index); } catch { return [...(memory()?.strings.keys() ?? [])][index] ?? null; }
+  },
+  getItem(key: string) {
+    try { return window.localStorage.getItem(key) ?? memory()?.strings.get(key) ?? null; } catch { return memory()?.strings.get(key) ?? null; }
+  },
   setItem(key: string, value: string) {
     const values = memory()?.strings;
     if (!values) return;
     const previous = values.get(key) ?? null;
     values.set(key, String(value));
+    try { window.localStorage.setItem(key, String(value)); } catch { /* Keep the in-memory fallback. */ }
     notifyOtherFrames(key, previous, String(value));
   },
   removeItem(key: string) {
@@ -53,6 +60,7 @@ export const demoStorage = {
     if (!values) return;
     const previous = values.get(key) ?? null;
     values.delete(key);
+    try { window.localStorage.removeItem(key); } catch { /* Keep the in-memory fallback. */ }
     notifyOtherFrames(key, previous, null);
   },
 };

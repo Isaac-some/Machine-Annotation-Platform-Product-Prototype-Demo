@@ -1161,6 +1161,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
   const openDiagnosis = (source: DiagnosisContext["source"], target: {
     run?: Run | null; issue?: Issue; sample?: TrialSample; nodeId?: string; field?: { direction: "inputs" | "outputs"; path: string };
   } = {}) => {
+    if (diagnosisOpen) { setNotice("当前已有一条诊断记录，请先关闭后再发起新的诊断"); return; }
     if (source !== "trial" || !target.issue?.message.trim()) return;
     const targetRun = target.run;
     if (!targetRun || targetRun.phase === "running" || targetRun.records[target.issue.nodeId]?.status !== "failed") return;

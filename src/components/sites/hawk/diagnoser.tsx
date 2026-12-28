@@ -2,7 +2,7 @@
 import { demoStorage } from '../../../lib/demo-storage';
 
 import { useEffect, useState } from 'react';
-import { Button, Drawer, Modal, Tag, Typography } from 'antd';
+import { Button, Drawer, Input, Modal, Select, Tag, Typography } from 'antd';
 import { RobotOutlined, HistoryOutlined, MessageOutlined } from '@ant-design/icons';
 import { usePathname, useSearchParams } from 'next/navigation';
 import type { BatchRow } from './data/mock-batches';
@@ -23,7 +23,7 @@ type Entry = {
   preparationError?: string;
   publicSummary?: string;
 };
-type Saved = Entry & { time: string; sent?: boolean; shared?: boolean; sharedAt?: string; pending?: boolean; unread?: boolean };
+type Saved = Entry & { time: string; sent?: boolean; sentTo?: string; notificationText?: string; shared?: boolean; sharedAt?: string; pending?: boolean; unread?: boolean };
 type LegacyRecord = Omit<Saved, 'status' | 'output'> & {
   status?: Saved['status']; output?: Saved['output'];
   facts?: string[]; cause?: string; action?: string; verification?: string;
@@ -155,12 +155,14 @@ function recordKey(account: AccountId) {
 
 function readRecent(account: AccountId): Saved[] {
   try {
-    return (JSON.parse(demoStorage.getItem(recordKey(account)) ?? '[]') as LegacyRecord[]).map(restoreRecord);
+    const stored = typeof window !== 'undefined' ? window.localStorage.getItem(recordKey(account)) : null;
+    return (JSON.parse(stored ?? demoStorage.getItem(recordKey(account)) ?? '[]') as LegacyRecord[]).map(restoreRecord);
   } catch { return []; }
 }
 
 function writeRecent(account: AccountId, records: Saved[]) {
   demoStorage.setItem(recordKey(account), JSON.stringify(records));
+  try { window.localStorage.setItem(recordKey(account), JSON.stringify(records)); } catch { /* Keep the in-memory fallback. */ }
   window.dispatchEvent(new CustomEvent(RECORD_EVENT, { detail: account }));
 }
 
@@ -227,6 +229,9 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
   const [historyOnly, setHistoryOnly] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [sharePreview,setSharePreview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [recipientRole, setRecipientRole] = useState('项目负责人');
+  const [notificationText, setNotificationText] = useState('');
   const available = workspace.projects.filter(project => canViewProject(account, project));
   const canRead = (projectId: number) => available.some(project => project.id === projectId);
   const isErrorRecord = (item: Saved) => Boolean(item.errorText) || ["同类报错诊断","单条报错诊断"].includes(item.title);
@@ -240,7 +245,7 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
       return canViewProject(account,snapshot.projects.find(p=>p.id===projectId)) &&
         (batchId === undefined || snapshot.batches.some(b=>b.id===batchId && b.projectId===projectId));
     };
-    const resetPanels = () => { setConfirm(false); setSharePreview(false); setOpen(true); };
+    const resetPanels = () => { setConfirm(false); setSharePreview(false); setBusy(false); setOpen(true); };
     function receive(event: Event) {
       const entry = (event as CustomEvent<Entry>).detail;
       if (!entry.errorText.trim() || !permitted(entry.projectId,entry.batchId)) return;
@@ -251,6 +256,7 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
       setHistoryScope({projectId:entry.projectId,batchId:entry.batchId});
       resetPanels();
       if (existing) { setActive(existing); return; }
+      if (prior.some(item => item.pending)) { setActive(null); setBusy(true); return; }
       const result: Saved = { ...entry, time: new Date().toLocaleString('zh-CN'), pending: true, unread: false };
       setActive(result);
       // The mock request completes independently of the panel or current page.
@@ -291,7 +297,7 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
   if (path.startsWith('/hawk/pipeline/editor')) return null;
   const send = () => {
     if (!active || historyOnly || !active.output?.handoff || active.sent || !canViewProject(account,workspace.projects.find(p=>p.id===active.projectId))) return;
-    const item = { ...active, sent: true };
+    const item = { ...active, sent: true, sentTo: recipientRole, notificationText: notificationText.trim() || active.output.handoff.summary };
     setActive(item); setConfirm(false);
     writeRecent(account, readRecent(account).map(x => x.id === item.id ? item : x));
   };
@@ -301,11 +307,10 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
     setActive(item);
     writeRecent(account, readRecent(account).map(x => x.id === item.id ? item : x));
   };
-  const recipient = active?.output?.handoff?.recipient === 'platform_rnd' ? '平台研发' : '交付研发';
   return <>
     <Drawer title={<span><RobotOutlined />　{historyOnly ? '诊断记录' : 'Diagnoser 报错诊断'}</span>} open={open} onClose={() => setOpen(false)} width={480} mask={false} zIndex={1300} styles={{body:{padding:20}}}>
       <div className="dg-top"><Tag color="blue">{historyOnly ? '单轮记录 · 只读' : '一次性诊断'}</Tag><Typography.Text type="secondary">本地交互演示</Typography.Text></div>
-      {!active || !canRead(active.projectId) ? <>
+      {busy ? <div className="dg-section" role="status"><Tag color="processing">诊断处理中</Tag><p>当前已有一条诊断正在处理，请稍候再发起。</p></div> : !active || !canRead(active.projectId) ? <>
         <h3><HistoryOutlined />　{historyScope?.batchId === undefined ? '本项目诊断记录' : '本批次诊断记录'}</h3>
         <p className="dg-muted">显示本次演示中的报错诊断及当时的结果。查看记录不会重新分析。</p>
         {scopedHistory.length ? scopedHistory.map(item => <button className="dg-history" key={item.id} onClick={() => {setActive(item);setHistoryOnly(true);}}><strong>{item.title} {item.pending ? <Tag color="processing">诊断中</Tag> : item.unread ? <Tag color="red">未读</Tag> : null}</strong><span>{item.object}</span><span>{item.errorText}</span><small>{item.time}</small></button>) : <p className="dg-muted">暂无报错诊断记录。</p>}
@@ -317,7 +322,7 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
         ) : <>
           <article className="dg-answer" aria-label="诊断正文"><h3>诊断答复</h3><p>{active.output?.answer}</p></article>
           {!historyOnly && <div className="dg-actions">
-            {active.output?.handoff && <Button type="primary" disabled={active.sent} onClick={() => setConfirm(true)}>{active.sent?'已模拟送达':'请研发协助'}</Button>}
+            {active.output?.handoff && <Button type="primary" disabled={active.sent} onClick={() => { setRecipientRole('项目负责人'); setNotificationText(active.output?.handoff?.summary ?? ''); setConfirm(true); }}>{active.sent?'已模拟送达':'通知相关人员'}</Button>}
             <Button onClick={()=>setSharePreview(true)}>{active.shared?'查看模拟话题':'发到反馈群'}</Button>
           </div>}
           {active.sent && <p className="dg-muted">模拟回执已送达，尚未确认接手或恢复。重复点击不会创建新的求助。</p>}
@@ -332,8 +337,8 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
         <FeedbackTopicPreview entry={active} />
       </>}
     </Modal>
-    <Modal title="确认发送研发求助" open={confirm} zIndex={1400} onCancel={() => setConfirm(false)} onOk={send} okText="确认发送" cancelText="取消">
-      {active && <><p>接收方：{recipient}</p><p>定位范围：{active.object}</p><p>记录时间：{active.observed}</p><p>求助摘要：{active.output?.handoff?.summary}</p><p>受控记录：按接收人权限打开定位记录（模拟）。</p><Typography.Text type="secondary">这里只演示发送确认和回执，不会实际通知任何人。</Typography.Text></>}
+    <Modal title="通知相关人员" open={confirm} zIndex={1400} onCancel={() => setConfirm(false)} onOk={send} okText="确认发送" cancelText="取消">
+      {active && <><p>通知对象</p><Select value={recipientRole} style={{ width: '100%', marginBottom: 12 }} options={['项目负责人','项目参与者','交付研发'].map(value => ({ value, label: value }))} onChange={setRecipientRole} /><p>消息内容</p><Input.TextArea value={notificationText} onChange={event => setNotificationText(event.target.value)} autoSize={{ minRows: 4, maxRows: 8 }} /><p>批次详情链接会随消息自动带入。</p><Typography.Text type="secondary">发送前可编辑消息内容，本地原型不实际发送。</Typography.Text></>}
     </Modal>
   </>;
 }
