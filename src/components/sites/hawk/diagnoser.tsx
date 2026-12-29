@@ -31,6 +31,8 @@ type LegacyRecord = Omit<Saved, 'status' | 'output'> & {
 };
 type HistoryScope = { projectId: number; batchId?: number };
 
+const researchRole = { delivery_rnd: '交付研发', platform_rnd: '平台研发' } as const;
+
 const EVENT = 'hawk-diagnoser-open';
 const HISTORY_EVENT = 'hawk-diagnoser-history';
 const RECORD_EVENT = 'hawk-diagnoser-records';
@@ -47,8 +49,9 @@ export function failureDiagnosis(batch: BatchRow, rows: Failure[], category: boo
   const first = rows[0];
   const name = batch.nodes.find(n => n.seq === first.nodeSeq)?.name ?? '未知节点';
   const picked = category ? rows.slice(0, 3) : rows.slice(0, 1);
+  const inputFromPreviousStep = batch.id === 5887 && first.errorCode === 'INVALID_FORMAT';
   const metadata = {
-    id: ['body-v1', batch.id, batch.updatedAt, first.nodeSeq, first.errorCode, first.message, category ? 'category' : first.rowkey].join(':'),
+    id: [inputFromPreviousStep ? 'body-v2' : 'body-v1', batch.id, batch.updatedAt, first.nodeSeq, first.errorCode, first.message, category ? 'category' : first.rowkey].join(':'),
     title: category ? '同类报错诊断' : '单条报错诊断',
     errorText: `${first.errorCode} · ${first.message}`,
     object: `${batch.name} · 批次 ${batch.id} · ${name}`,
@@ -78,14 +81,15 @@ export function failureDiagnosis(batch: BatchRow, rows: Failure[], category: boo
     const sampleInfo = available.map(sample=>`${sample.name}（${sample.actualFormat}）`).join('、');
     const expected = [...new Set(available.map(sample=>sample.expectedFormat))].join('、');
     publicSummary='已核实抽样文件格式与报错节点要求不符，建议核对输入格式与映射后复验。';
+    const action = inputFromPreviousStep
+      ? '本批次的文件由前一步提供，当前页面无法直接替换。请检查前一步为何没有产出所需格式，并在调整后用原数据单条复验。'
+      : '请核对输入格式及字段来源，换成符合要求的文件或修正资源关联，再用原数据单条复验。';
     output = {
-      answer: `${scope} 已成功读取 ${sampleInfo}，实际格式为 JSON，而「${name}」节点要求 ${expected}，因此在格式检查时失败。这个结论适用于本次检查的样本。` +
-        `
-
-请项目经理先在输入样本中确认实际文件格式及字段来源，将这几条的输入替换为符合要求的 CSV 文件，或修正错误关联。若真实格式已符合节点要求却仍报同样错误，再请交付研发核对该算子版本和实际输入绑定。` +
-        `
-
-修改完成后，用相同受影响的数据单条复验。节点成功返回且下游产物符合预期，才算恢复。`,handoff:{recipient:'delivery_rnd',summary:'这次检查的 3 份文件均为 JSON，格式复核节点要求 CSV。请交付研发确认输入格式与节点绑定后，再用原数据单条复验。'}
+      answer: `${scope} 已成功读取 ${sampleInfo}，「${name}」节点要求 ${expected}，因此这些样本在格式检查时失败。\n\n${action} 确认节点成功返回且下游产物符合预期。`,
+      handoff: inputFromPreviousStep ? {
+        recipient: 'delivery_rnd',
+        summary: `本次检查的 ${available.length} 份文件格式与 ${expected} 要求不符，当前批次无法替换上游输入。请核对前一步的输出格式和本节点的输入绑定，并用原数据单条复验。`,
+      } : null,
     };
   } else if (missingColumns.length) {
     publicSummary=`已核对输入表头缺少校验要求的字段 ${missingColumns.join('、')}，需要修正输入或字段映射。`;
@@ -322,7 +326,7 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
         ) : <>
           <article className="dg-answer" aria-label="诊断正文"><h3>诊断答复</h3><p>{active.output?.answer}</p></article>
           {!historyOnly && <div className="dg-actions">
-            {active.output?.handoff && <Button type="primary" disabled={active.sent} onClick={() => { setRecipientRole('项目负责人'); setNotificationText(active.output?.handoff?.summary ?? ''); setConfirm(true); }}>{active.sent?'已模拟送达':'通知相关人员'}</Button>}
+            {active.output?.handoff && <Button type="primary" disabled={active.sent} onClick={() => { const handoff = active.output?.handoff; if (!handoff) return; setRecipientRole(researchRole[handoff.recipient]); setNotificationText(handoff.summary); setConfirm(true); }}>{active.sent?'已模拟送达':'通知相关人员'}</Button>}
             <Button onClick={()=>setSharePreview(true)}>{active.shared?'查看模拟话题':'发到反馈群'}</Button>
           </div>}
           {active.sent && <p className="dg-muted">模拟回执已送达，尚未确认接手或恢复。重复点击不会创建新的求助。</p>}
@@ -337,8 +341,11 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
         <FeedbackTopicPreview entry={active} />
       </>}
     </Modal>
-    <Modal title="确认通知研发" open={confirm} zIndex={1400} onCancel={() => setConfirm(false)} onOk={send} okText="确认发送" cancelText="取消">
-      {active && <><p>通知对象</p><Select value={recipientRole} style={{ width: '100%', marginBottom: 12 }} options={['项目负责人','项目参与者','交付研发'].map(value => ({ value, label: value }))} onChange={setRecipientRole} /><p>消息内容</p><Input.TextArea value={notificationText} onChange={event => setNotificationText(event.target.value)} autoSize={{ minRows: 4, maxRows: 8 }} /><p>批次详情链接会随消息自动带入。</p><Typography.Text type="secondary">发送前可编辑消息内容，本地原型不实际发送。</Typography.Text></>}
+    <Modal title={recipientRole.endsWith('研发') ? '确认通知研发' : '确认通知相关人员'} open={confirm} zIndex={1400} onCancel={() => setConfirm(false)} onOk={send} okText="确认发送" cancelText="取消">
+      {active && <><p>接收方</p><Select aria-label="接收方" value={recipientRole} style={{ width: '100%', marginBottom: 12 }} options={['项目负责人', '项目参与者', ...Object.values(researchRole)].map(value => ({ value, label: value }))} onChange={setRecipientRole} />
+        <p>相关批次：{active.object}</p><p>记录时间：{active.observed}</p>
+        <p>通知内容</p><Input.TextArea aria-label="通知内容" value={notificationText} onChange={event => setNotificationText(event.target.value)} autoSize={{ minRows: 4, maxRows: 8 }} />
+        <p>只有拥有项目查看权限的接收人可以打开批次详情。</p><Typography.Text type="secondary">这里演示发送确认和回执，不会实际通知任何人。</Typography.Text></>}
     </Modal>
   </>;
 }
