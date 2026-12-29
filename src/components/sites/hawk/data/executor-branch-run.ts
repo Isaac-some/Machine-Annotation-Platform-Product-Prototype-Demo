@@ -9,6 +9,7 @@ import { matchesRoute, type RelayRule } from '../../../../../openhandle/app/lib/
 import { numberField } from '../../../../../openhandle/app/lib/relay-ports';
 
 type Input = { row: number; fields?: ResultRecord['values'] };
+type PendingRoute = { row: number; fields: ResultRecord['values']; blockedChild?: number };
 type Stage = {
   pending: Input[];
   dispatched: Input[];
@@ -18,6 +19,7 @@ type Stage = {
   received: number;
   unmatched?: number;
   unmatchedSamples?: { row: number; field: string; value: string | number | null }[];
+  pendingRoutes?: PendingRoute[];
   paused?: boolean;
   targetReached?: boolean;
   complete?: boolean;
@@ -125,7 +127,7 @@ export function toggleBranchStage(workspace: LocalWorkspace, id: string, index: 
   const next = cloneWorkspace(workspace);
   const executor = next.executors.find(item => item.id === id);
   const stage = executor?.branchRun?.stages[index];
-  if (!executor || executor.runtime?.state !== 'running' || executor.branchRun?.stopping || !stage || stage.complete || stage.targetReached) throw new Error('当前工作流不可暂停或恢复');
+  if (!executor || executor.runtime?.state !== 'running' || executor.branchRun?.stopping || !stage || stage.complete || stage.targetReached) throw new Error('当前批次不可暂停或恢复');
   stage.paused = !stage.paused;
   stage.window = undefined;
   stage.slowWindows = 0;
@@ -160,12 +162,13 @@ function simulatedOutput(executor: LocalExecutor, index: number, batch: BatchRow
 }
 
 type Exit = { index: number; rule?: RelayRule };
-function dispatchResult(executor: LocalExecutor, index: number, exits: Exit[], row: number, values: ResultRecord['values']) {
-  const run = executor.branchRun!, stage = run.stages[index];
-  if (!exits.length) {
-    stage.products++;
-    return;
-  }
+function branchExits(executor: LocalExecutor, children: number[][]) {
+  const rules = new Map(executor.links?.map(link => [link.to, link.relay]));
+  return children.map(indices => indices.map(index => ({ index, rule: rules.get(executor.flows[index].id) })));
+}
+
+function routeInput(executor: LocalExecutor, exits: Exit[], row: number, values: ResultRecord['values']) {
+  const run = executor.branchRun!;
   let child: number | undefined;
   if (exits.length === 1 && !exits[0].rule) child = exits[0].index;
   else if (!run.routing && exits.every(exit => !exit.rule)) {
@@ -176,15 +179,53 @@ function dispatchResult(executor: LocalExecutor, index: number, exits: Exit[], r
   } else {
     child = exits.find(({ rule }) => rule && matchesRoute(rule, values[rule.field]))?.index;
   }
-  if (child === undefined) {
+  if (child === undefined) return { routed: false } as const;
+  const destination = run.stages[child];
+  if (destination.paused || destination.targetReached || destination.complete) return { routed: false, blockedChild: child } as const;
+  destination.pending.push({ row, fields: mappedValues(executor, child, values) });
+  destination.received++;
+  return { routed: true } as const;
+}
+
+function dispatchResult(executor: LocalExecutor, index: number, exits: Exit[], row: number, values: ResultRecord['values']) {
+  const stage = executor.branchRun!.stages[index];
+  if (!exits.length) {
+    stage.products++;
+    return;
+  }
+  const outcome = routeInput(executor, exits, row, values);
+  if (outcome.routed) return;
+  (stage.pendingRoutes ??= []).push({ row, fields: values, blockedChild: outcome.blockedChild });
+  if (outcome.blockedChild === undefined) {
     stage.unmatched = (stage.unmatched ?? 0) + 1;
     const samples = stage.unmatchedSamples ??= [];
     const field = exits[0].rule?.field ?? '';
     if (samples.length < 3) samples.push({ row, field, value: values[field] ?? null });
-    return;
   }
-  run.stages[child].pending.push({ row, fields: mappedValues(executor, child, values) });
-  run.stages[child].received++;
+}
+
+export function retryPendingRoute(workspace: LocalWorkspace, id: string, from: string, row: number, cleanedValue?: string) {
+  const next = cloneWorkspace(workspace);
+  const executor = next.executors.find(item => item.id === id);
+  if (!executor || executor.runtime?.state !== 'running' || !executor.branchRun || executor.branchRun.stopping) {
+    throw new Error('请在执行器运行时重新分流');
+  }
+  const index = executor.flows.findIndex(flow => flow.id === from);
+  const pending = executor.branchRun.stages[index]?.pendingRoutes;
+  const recordIndex = pending?.findIndex(record => record.row === row) ?? -1;
+  if (!pending || recordIndex < 0) throw new Error('该记录已不在未处理列表中');
+  const record = pending[recordIndex];
+  const exits = branchExits(executor, workflowTopology(executor).children)[index];
+  const rule = exits.find(exit => exit.rule)?.rule;
+  const values = { ...record.fields };
+  if (rule && cleanedValue !== undefined) values[rule.field] = cleanedValue;
+  const outcome = routeInput(executor, exits, row, values);
+  if (outcome.routed) pending.splice(recordIndex, 1);
+  else {
+    record.fields = values;
+    record.blockedChild = outcome.blockedChild;
+  }
+  return { workspace: next, routed: outcome.routed };
 }
 
 function observeSpeed(executor: LocalExecutor, index: number, handled: number, elapsed: number, at: number) {
@@ -239,8 +280,7 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
   const batches = batchesFor(next, executor);
   const { root, children, parents, terminals } = workflowTopology(executor);
   // The topology keeps outgoing links in publication order, independently of the card order.
-  const rules = new Map(executor.links?.map(link => [link.to, link.relay]));
-  const exits = children.map(indices => indices.map(index => ({ index, rule: rules.get(executor.flows[index].id) })));
+  const exits = branchExits(executor, children);
   const stream = executor.runMode === 'stream';
   const size = stepSize(executor);
   const rootCount = executor.inputCount ?? 0;
@@ -314,7 +354,8 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
       const cap = stream ? executor.streamPolicy?.inputLimit ?? rootCount : rootCount;
       const count = Math.min(size, Math.min(rootCount, cap) - run.admitted);
       for (let n = 0; n < count; n++) stage.dispatched.push({ row: ++run.admitted });
-    } else if (!stage.pending.length && upstreamComplete) {
+    } else if (!stage.pending.length && upstreamComplete &&
+      (parent === undefined || !run.stages[parent].pendingRoutes?.some(route => route.blockedChild === undefined || route.blockedChild === index))) {
       stage.complete = true;
       if (parent !== undefined) batches[index].total = stage.received;
     }
@@ -329,6 +370,12 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
   } else if (run.stages.every(stage => (stage.complete || stage.targetReached) && !stage.dispatched.length)) {
     runtime.state = 'completed';
     runtime.reason = '本轮处理结束，已确认的可交付成品已保留';
+  } else if (run.admitted >= rootCount &&
+    run.stages.some(stage => stage.pendingRoutes?.length) &&
+    run.stages.every(stage => stage.paused || stage.targetReached || (!stage.pending.length && !stage.dispatched.length))) {
+    runtime.reason = '仍有分流未处理记录，可在上游批次清洗后重新分流';
+  } else {
+    runtime.reason = undefined;
   }
   sync(executor, batches, at);
   if (runtime.state === 'completed' && !stream) {

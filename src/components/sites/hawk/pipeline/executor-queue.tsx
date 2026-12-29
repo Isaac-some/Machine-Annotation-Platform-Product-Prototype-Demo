@@ -19,13 +19,13 @@ export function ExecutorQueue({ executor, batches, viewed, onSelect, onRelay }: 
   const topology = workflowTopology(executor);
   const { terminals } = topology;
   const order = workflowDisplayOrder(topology).filter(index => batches[index]);
-  const states = batches.map((batch, index) => ({status: batch.status, reached: branchRun?.stages[index]?.targetReached}));
-  const completed = states.filter(state => ['已完成', '已导出', '已结束'].includes(state.status) || state.reached).length;
+  const states = batches.map(batch => ({status: batch.status}));
+  const completed = states.filter(state => ['已完成', '已导出', '已结束'].includes(state.status)).length;
   const closing = states.filter(state => state.status === '收尾中').length;
   return <section className="hawk-executor-queue">
     <div className="hawk-executor-section-heading">
       <strong>运行关联</strong>
-      <span>{closing ? closing + ' 个批次收尾中' : completed + ' / ' + batches.length + (states.some(state => state.status === '已结束') ? ' 已结束或完成' : states.some(state => state.reached) ? ' 完成或达标' : ' 已完成')}</span>
+      <span>{closing ? closing + ' 个批次收尾中' : completed + ' / ' + batches.length + (states.some(state => state.status === '已结束') ? ' 已结束或完成' : ' 已完成')}</span>
     </div>
     <div className="hawk-executor-queue-body">
       {!!batches.length && <ExecutorBranchMap flows={order.map(index => flows[index])} links={links} rowStep={80} rowOffset={38}
@@ -40,7 +40,7 @@ export function ExecutorQueue({ executor, batches, viewed, onSelect, onRelay }: 
         const batch = batches[index], flow = flows[index], stage = branchRun?.stages[index];
         const target = executor.branchTargets?.[flow.id];
         const relay = links.find(edge => edge.to === flow.id)?.relay;
-        const label = states[index].reached ? '分支达标' : batch.status;
+        const label = batch.status;
         const count = target ? (stage?.products ?? 0) + ' / ' + target : (stage?.products ?? 0);
         const rowDetail = terminals.includes(index) ? '成品 ' + count + ' ' + (flow.product?.unit ?? '份') :
           '已处理 ' + (stage?.processed ?? 0) + ' 条';
@@ -55,7 +55,7 @@ export function ExecutorQueue({ executor, batches, viewed, onSelect, onRelay }: 
                 <strong>{batch.name}</strong>
                 <small>批次 {batch.id}{!executor.links && index === runtime?.currentIndex && !['completed','ended'].includes(runtime?.state ?? '') ? ' · 当前执行项' : ''}</small>
                 {executor.links ? <small className="hawk-queue-count">
-                  {rowDetail}{!!stage?.unmatched && <span> · 未命中 {stage.unmatched}</span>}
+                  {rowDetail}{!!stage?.pendingRoutes?.length && <span> · 分流未处理 {stage.pendingRoutes.length}</span>}
                 </small> : <code>{batch.workflow}</code>}
               </span>
               <span id={'executor-batch-description-' + batch.id} hidden>{label}，批次 {batch.id}{executor.links && '，' + rowDetail}</span>

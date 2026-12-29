@@ -104,7 +104,7 @@ async function verifyMapping(page) {
   assert.ok(await field.isDisabled());
   await page.keyboard.press('Escape');
   await page.mouse.move(740,175);
-  await page.locator('.hawk-batch-heading').getByText('分支达标').waitFor({timeout:30000});
+  await page.locator('.hawk-batch-heading').getByText('已暂停', {exact:true}).waitFor({timeout:30000});
   await capture(page,'07-批次进度',[[page.locator('.hawk-executor-queue-body ol'),'12 各批次独立计数','below'],[page.locator('.hawk-batch-heading'),'13 查看选中批次的状态','right']]);
   await page.locator('.hawk-branch-relay').click();
   await page.getByRole('dialog').getByText('只读',{exact:true}).waitFor();
@@ -175,10 +175,11 @@ async function verifyCanvas(page) {
   await byButton(page,'保存配置').click();
   await byButton(page,'一键运行').click();
   await byButton(page,'确认一键运行').click();
-  await byButton(page,'运行完成').waitFor({timeout:40000});
+  await page.locator('.hawk-executor-sidebar-footer').getByText(/仍有分流未处理记录/).waitFor({timeout:40000});
   await page.locator('.hawk-branch-relay').click();
   const rules = page.locator('.hawk-relay-body');
   await rules.getByText('未命中 3 条',{exact:true}).waitFor();
+  await rules.getByText('分流未处理 3 条',{exact:true}).waitFor();
   assert.equal(await rules.getByText('流入 3 条',{exact:true}).count(),3);
   await capture(page,'13-分流核对',[[rules.locator('.hawk-relay-unmatched'),'20 未命中样例','right']]);
 }

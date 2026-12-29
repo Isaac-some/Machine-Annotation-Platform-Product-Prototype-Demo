@@ -182,7 +182,8 @@ export interface BatchExecutionContext {
   onEditInput: () => void;
   inputEditable: boolean;
   runtimeDetails?: ReactNode;
-  targetReached?: boolean;
+  batchControl?: ReactNode;
+  pendingRoutes?: { count: number; onOpen: () => void };
   mappingRequested?: boolean;
   onMappingClosed?: () => void;
 }
@@ -454,7 +455,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     {breadcrumb}
     <div className={`hawk-batch-header${execution?.showRunClock ? ' has-run-clock' : ''}`}>
       <div className="hawk-batch-header-top">
-        <div className="hawk-batch-heading">批次详情<span style={{ color: pill.color, background: pill.bg }}>{execution?.targetReached && batch.status === '已暂停' ? '分支达标' : batch.status}</span></div>
+        <div className="hawk-batch-heading">批次详情<span style={{ color: pill.color, background: pill.bg }}>{batch.status}</span></div>
         <Space size={10} wrap>
           <Select aria-label="通知强度" value={batch.notice} open={noticeOpen} onOpenChange={setNoticeOpen} prefix="通知强度:" style={{ width: 190 }} onChange={notice => { setNoticeOpen(false); if (updateBatch({ notice })) msg.success("通知强度已应用于本次演示"); }} popupRender={menu => <>{menu}<Divider style={{ margin: '4px 0' }} /><Button type="text" block onClick={() => { setNoticeOpen(false); setAlarmOpen(true); }}>梯度告警</Button></>} classNames={{ popup: { root: "hawk-notice-menu" } }} options={["飞书消息", "飞书加急", "短信加急", "电话加急"].map(value => ({ value, label: value }))} />
           {mapping && <Button onClick={() => { setThroughputOpen(false); setMappingOpen(true); }}>字段映射</Button>}
@@ -474,11 +475,20 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <div className="hawk-batch-progress-links">
           <div className="hawk-batch-progress">{[[batch.success, "#52c41a"], [batch.filtered, "#faad14"], [batch.failed, "#ff4d4f"]].map(([value, color]) => <span key={color} style={{ background: color as string, width: batch.total > 0 ? Math.max(0, Number(value)) / batch.total * 100 + "%" : "0%" }} />)}</div>
           <Space size={14} className="hawk-batch-progress-tools">
+            {execution?.pendingRoutes && <Button type="link" onClick={execution.pendingRoutes.onOpen}>分流未处理 {execution.pendingRoutes.count} 条</Button>}
             <Button type="link" onClick={() => setFailureDetailsOpen(true)} disabled={batch.failed <= 0 && !batch.batchIssues?.length && !batch.failureDetails?.length}>失败详情</Button>
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
           </Space>
         </div>
-        <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => !execution?.runtimeDetails && (execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title))).map(action => action.title === "结束" && !maasDemo ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={maasDemo ? !maasDemo.canAction(action.title) : execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
+        <Space className="hawk-batch-actions" size={10} wrap>
+          {execution?.batchControl ?? actions
+            .filter(action => !execution?.runtimeDetails && (execution?.runMode !== 'stream' || ['暂停', '启动', '重试'].includes(action.title)))
+            .map(action => action.title === "结束" && !maasDemo
+              ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled}
+                onFinish={() => changeStatus(action.status, action.title)} />
+              : <Button key={action.title} icon={action.icon} disabled={maasDemo ? !maasDemo.canAction(action.title) : execution ? !execution.canAction(action.title) : !action.enabled}
+                onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}
+        </Space>
       </div>
     </div>
     <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen}

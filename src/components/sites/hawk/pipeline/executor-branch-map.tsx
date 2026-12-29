@@ -1,16 +1,15 @@
 "use client";
 
 import { Tooltip } from 'antd';
-import { BranchesOutlined, CheckOutlined, PauseOutlined, FlagFilled } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, PauseOutlined } from '@ant-design/icons';
 import { workflowTopology, type WorkflowLink } from '../data/executor-topology';
 import type { PipelineDraft } from '../data/mock-pipelines';
 import { STATUS_PILL, type BatchRow } from '../data/mock-batches';
 import './executor-branch-map.css';
 
-type PointState = { status: BatchRow['status']; reached?: boolean };
+type PointState = { status: BatchRow['status'] };
 
-function pointIcon({ status, reached }: PointState) {
-  if (reached) return <FlagFilled />;
+function pointIcon({ status }: PointState) {
   if (status === '已完成' || status === '已导出') return <CheckOutlined />;
   if (status === '已暂停') return <PauseOutlined />;
 }
@@ -55,8 +54,8 @@ export function ExecutorBranchMap({ flows, links, active, rowStep = 36, rowOffse
     </svg>
     {flows.map((flow, i) => {
       const state = states?.[i];
-      const label = state ? flow.name + ' · ' + (state.reached ? '分支达标' : state.status) : flow.name;
-      const color = state && STATUS_PILL[state.reached ? '已暂停' : state.status].color;
+      const label = state ? flow.name + ' · ' + state.status : flow.name;
+      const color = state && STATUS_PILL[state.status].color;
       return <Tooltip key={flow.id} title={label} placement="right" trigger={['hover', 'focus']}>
         <button type="button" className="hawk-branch-point" aria-label={`定位 ${flow.name}`} aria-pressed={active === flow.id}
           data-state={state?.status} data-terminal={!children[i].length} onClick={() => onSelect(flow.id)}

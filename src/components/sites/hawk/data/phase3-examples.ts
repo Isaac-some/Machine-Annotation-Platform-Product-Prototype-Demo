@@ -1,7 +1,7 @@
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import { initializeExecutor, type PublishedGraph } from './executor-runtime';
 
-const names = { input: '输入资源与运行方式', branch: '分支目标', total: '总目标 500 条', batch: '整批成本收尾', speed: '速度告警', 'no-history': '速度观察 · 无可比历史' };
+const names = { input: '输入资源与运行方式', branch: '分支目标', pause: '单批次暂停与重新分流', total: '总目标 500 条', batch: '整批成本收尾', speed: '速度告警', 'no-history': '速度观察 · 无可比历史' };
 type Scenario = keyof typeof names;
 
 const fields = [{ name: 'tos_path', type: 'string' }];

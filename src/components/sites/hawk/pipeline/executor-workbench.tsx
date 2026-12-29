@@ -19,7 +19,7 @@ import { executorSettings, batchSuccessRate } from '../data/executor-settings';
 import './executor-workbench.css';
 import { retryStreamStage, toggleStreamStage, streamLimitBlocks } from '../data/executor-streaming';
 import { ExecutorStreamPanel, ExecutorCloneButton } from './executor-stream-panel';
-import { branchCostLimit, branchLimitBlocks, toggleBranchStage } from '../data/executor-branch-run';
+import { branchCostLimit, branchLimitBlocks, retryPendingRoute, toggleBranchStage } from '../data/executor-branch-run';
 import { isExecutorTemplateSaved, mappingIssue, relayIssue, withBatchOutputs, removeExecutorTemplate, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowLinks, workflowTopology } from '../data/executor-topology';
 import { phase3PublishedGraphs, withPhase3Example } from '../data/phase3-examples';
 import { ExecutorQueue } from './executor-queue';
@@ -303,12 +303,18 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
           showBatchCaption: false,
           mappingRequested: mappingBatchId === viewed.id,
           onMappingClosed: () => setMappingBatchId(undefined),
-          targetReached: branchStage?.targetReached,
+          batchControl: branchStage && <Button disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>
+            {branchStage.paused ? '恢复此批次' : '暂停此批次'}
+          </Button>,
+          pendingRoutes: branchStage?.pendingRoutes?.length ? {
+            count: branchStage.pendingRoutes.length,
+            onOpen: () => setRelaySource(executor.flows[viewedIndex].id),
+          } : undefined,
           waiting: Boolean(viewed.inputFromBatchId && !viewed.inputResource),
           inputEditable: viewedIndex === topology.root && !runtime?.started,
           runtimeDetails: branchMode ? <div className="hawk-branch-runtime">
             <div><strong>{viewed.name}</strong><p>{branchStage?.speed ? `观测吞吐 ${branchStage.speed.rate} 条/分钟 · 统计截至 ${new Date(branchStage.speed.at).toLocaleTimeString('zh-CN')}` : '暂无本工作流吞吐观测'}</p></div>
-            {branchStage && <Button disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>{branchStage.paused ? '恢复此工作流' : '暂停此工作流'}</Button>}
+            {branchStage?.targetReached && <span>暂停原因 · 已达到成品目标</span>}
           </div> : undefined,
           onEditInput: openInput,
           canAction: action => executor.runMode === 'stream' ? action === '重试' || !executor.stream?.stageRecovery && (runtime?.state === 'running' || Boolean(executor.stream?.endedIntake && draining)) && (action === '暂停' && !executor.stream?.pausedStages?.includes(viewedIndex) || action === '启动' && Boolean(executor.stream?.pausedStages?.includes(viewedIndex))) : Boolean(batchAction(action) && viewed.id === current?.id && canExecutorAction(workspace, executor, batchAction(action)!)),
@@ -347,6 +353,11 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
     </Modal>}
     {relaySource && <ExecutorRelay from={relaySource} executor={executor} flows={effective.flows} links={workflowLinks(executor)}
       onClose={() => setRelaySource(undefined)}
+      onRetryRoute={runtime?.state === 'running' && !draining ? async (row, cleanedValue) => {
+        const result = retryPendingRoute(readWorkspace(), id, relaySource, row, cleanedValue);
+        if (!await writeWorkspace(result.workspace)) throw new Error('本地保存失败');
+        return result.routed;
+      } : undefined}
       onSave={runtime?.started || executor.source === 'canvas' ? undefined : async links => {
         const current = readWorkspace();
         const latest = current.executors.find(item => item.id === executor.id);

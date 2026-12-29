@@ -8,7 +8,7 @@ const load = createRequire(import.meta.url);
 load.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename);
 const { withPhase3Example } = load('../src/components/sites/hawk/data/phase3-examples.ts');
 const { canExecutorAction, changeExecutorState, cloneExecutor, initializeExecutor, setExecutorInput } = load('../src/components/sites/hawk/data/executor-runtime.ts');
-const { applyBranchAction, tickBranchRun } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
+const { applyBranchAction, retryPendingRoute, tickBranchRun } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
 const { relayIssue, saveExecutorTemplate, mappingOptions, incompatibleInput, withBatchOutputs, workflowDisplayOrder, workflowTopology } = load('../src/components/sites/hawk/data/executor-topology.ts');
 
 const example = (id = 'phase3-branch') => withPhase3Example({ groups: [], batches: [], executors: [], projects: [] }, id);
@@ -83,7 +83,7 @@ test('changing branch values reverses destinations without changing upstream res
   assert.equal(executor(second).branchRun.stages[0].unmatched, 0);
 });
 
-test('file suffixes assign records once and keep a bounded sample of unmatched rows', () => {
+test('file suffixes assign records once and retain unmatched records for cleanup', () => {
   const workspace = fixture();
   setSuffixes(workspace, ['.CSV', 'pdf']);
   const result = advance(start(workspace));
@@ -94,7 +94,18 @@ test('file suffixes assign records once and keep a bounded sample of unmatched r
   assert.equal(root.unmatched, 4);
   assert.deepEqual(root.unmatchedSamples, [3, 4, 7].map(row => ({ row, field: 'file_name', value: source.results[row - 1].values.file_name })));
   assert.equal(left.received + right.received + root.unmatched, source.success);
-  assert.equal(executor(result).runtime.state, 'completed');
+  assert.deepEqual(root.pendingRoutes.map(record => record.row), [3, 4, 7, 8]);
+  assert.equal(executor(result).runtime.state, 'running');
+  let cleaned = result;
+  for (const row of root.pendingRoutes.map(record => record.row)) {
+    const retry = retryPendingRoute(cleaned, executor(cleaned).id, executor(cleaned).flows[0].id, row, 'cleaned.pdf');
+    assert.equal(retry.routed, true);
+    cleaned = retry.workspace;
+  }
+  const finished = advance(cleaned);
+  assert.deepEqual(rowNumbers(finished.batches[2]), [2, 6, 3, 4, 7, 8]);
+  assert.equal(executor(finished).branchRun.stages[0].pendingRoutes.length, 0);
+  assert.equal(executor(finished).runtime.state, 'completed');
 });
 
 test('a second relay reads the field mapped from its own parent, independent of display order', () => {
@@ -131,7 +142,7 @@ test('ordinary serial edges work without a relay and forward every successful re
   assert.deepEqual(rowNumbers(result.batches[2]), rowNumbers(result.batches[0]));
 });
 
-test('empty and missing field values stop only those records and do not block empty downstream batches', () => {
+test('empty and missing values stay unprocessed while matched records continue', () => {
   const workspace = advance(start(fixture()), 1);
   const item = executor(workspace);
   workspace.batches[0].outputFields = ['tos_path'];
@@ -144,7 +155,9 @@ test('empty and missing field values stop only those records and do not block em
   assert.equal(left.received, 0);
   assert.equal(right.received, 1);
   assert.deepEqual(rowNumbers(result.batches[2]), [2]);
-  assert.equal(executor(result).runtime.state, 'completed');
+  assert.deepEqual(root.pendingRoutes.map(record => record.row), [1, 3, 4, 5, 6, 7, 8]);
+  assert.equal(result.batches[0].status, '已完成');
+  assert.equal(executor(result).runtime.state, 'running');
 });
 
 test('existing in-progress demonstrations keep old routing, while unstarted copies require rules', () => {

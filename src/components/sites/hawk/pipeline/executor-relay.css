@@ -11,3 +11,5 @@
 .hawk-relay-destinations code { color:#155db6 }
 .hawk-relay-preview { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; padding-top:14px; border-top:1px solid #ebeff5 }
 .hawk-relay-body [role=status] { color:#155db6 }
+.hawk-relay-pending { display:grid; gap:8px; padding-top:14px; border-top:1px solid #ebeff5 }
+.hawk-relay-pending > button { justify-self:start }

@@ -9,7 +9,7 @@ load.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModul
 const { PIPELINE_GROUPS } = load('../src/components/sites/hawk/data/mock-pipelines.ts');
 const { phase3Flows, withPhase3Example } = load('../src/components/sites/hawk/data/phase3-examples.ts');
 const { canExecutorAction, changeExecutorState, executorBatches } = load('../src/components/sites/hawk/data/executor-runtime.ts');
-const { branchLimitBlocks, toggleBranchStage } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
+const { branchLimitBlocks, retryPendingRoute, toggleBranchStage } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
 const { isExecutorTemplateSaved, removeExecutorTemplate, recommendedExecutorTemplates, saveExecutorTemplate, mappedValues, mappingOptions, topologyIssue, workflowTopology, workflowDescription } = load('../src/components/sites/hawk/data/executor-topology.ts');
 const { tickWorkspace } = load('../src/components/sites/hawk/data/workspace-runtime.ts');
 const { withNoticeHistory, visibleNotices } = load('../src/components/sites/hawk/data/message-center.ts');
@@ -88,18 +88,41 @@ test('total 500 stops all branches although B is at 80/100', () => {
   assert.deepEqual(branchLimitBlocks(e), ['总成品目标']);
 });
 
-test('pausing a branch preserves its queue, full resume restores every manually paused branch', () => {
-  let w = tick(act(fixture('branch'), 'start'), 3);
+test('pausing a batch blocks new receipts and keeps affected rows upstream until they are routed again', () => {
+  let w = tick(act(fixture('pause'), 'start'), 3);
   const id = executor(w).id;
+  const [source] = executor(w).flows;
+  const before = executor(w).branchRun.stages[1];
+  const sibling = executor(w).branchRun.stages[2].received;
   w = toggleBranchStage(w, id, 1);
-  const before = executor(w).branchRun.stages[1].processed;
-  w = tick(w, 3);
-  assert.equal(executor(w).branchRun.stages[1].processed, before);
-  assert.ok(executor(w).branchRun.stages[1].pending.length > 0);
+  w = tick(w, 5);
+  const [upstream, paused, active] = executor(w).branchRun.stages;
+  assert.equal(batches(w)[1].status, '已暂停');
+  assert.equal(paused.processed, before.processed);
+  assert.equal(paused.received, before.received);
+  assert.ok(active.received > sibling);
+  assert.ok(upstream.pendingRoutes.length >= 2);
+  assert.ok(upstream.pendingRoutes.every(record => record.blockedChild === 1));
+  const [held, remaining] = upstream.pendingRoutes;
+  const rejected = retryPendingRoute(w, id, source.id, held.row);
+  assert.equal(rejected.routed, false);
+  assert.equal(executor(rejected.workspace).branchRun.stages[1].received, before.received);
+  const cleaned = retryPendingRoute(rejected.workspace, id, source.id, held.row, '1');
+  assert.equal(cleaned.routed, true);
+  w = cleaned.workspace;
+  assert.equal(executor(w).branchRun.stages[2].received, active.received + 1);
+  assert.ok(executor(w).branchRun.stages[2].pending.some(input => input.row === held.row));
+  assert.equal(batches(w)[0].results.find(result => result.inputOrder === held.row).values.route_code, 0);
+  assert.throws(() => retryPendingRoute(w, id, source.id, held.row, '1'), /已不在未处理列表/);
   w = tick(act(w, 'pause'));
   assert.equal(executor(w).runtime.state, 'paused');
   w = tick(act(w, 'resume'), 4);
-  assert.ok(executor(w).branchRun.stages[1].processed > before);
+  assert.ok(executor(w).branchRun.stages[1].processed > before.processed);
+  assert.ok(executor(w).branchRun.stages[0].pendingRoutes.some(record => record.row === remaining.row));
+  const restored = retryPendingRoute(w, id, source.id, remaining.row);
+  assert.equal(restored.routed, true);
+  assert.ok(tick(restored.workspace, 5).batches.some(batch => batch.id === batches(w)[1].id &&
+    batch.results.some(result => result.inputOrder === remaining.row && result.values.source_rowkey === remaining.fields.source_rowkey)));
 });
 
 test('whole batch waits for upstream, cost stop drains dispatched rows while the stream cancels its queue', () => {

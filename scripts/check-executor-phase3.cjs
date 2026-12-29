@@ -263,7 +263,7 @@ async function verifyWorkbench(page) {
   await page.locator('.hawk-executor-batch-caption').getByText('C · 视频质量复核').waitFor();
   await page.mouse.move(700, 100);
   await shot(page, '03-工作台');
-  await annotated(page, '03-工作台', [[page.getByRole('button', { name: '输入及执行器配置' }), '5 输入、目标与控制线'], [page.getByRole('button', { name: '节点运行详情' }), '6 对应工作流控制'], [point, '7 悬浮名称、点击定位']]);
+  await annotated(page, '03-工作台', [[page.getByRole('button', { name: '输入及执行器配置' }), '5 输入、目标与控制线'], [page.getByRole('button', { name: '节点运行详情' }), '6 查看工作流运行详情'], [point, '7 悬浮名称、点击定位']]);
   await page.getByRole('button', { name: '节点运行详情' }).click();
   await page.getByRole('dialog', { name: '节点运行详情' }).waitFor();
   await page.locator('.ant-drawer-open .hawk-branch-runtime').waitFor();
@@ -286,18 +286,16 @@ async function verifyWorkbench(page) {
   await page.getByRole('dialog', { name: '执行器成本详情' }).locator('.ant-modal-footer button').first().click();
   await start(page);
   await point.click();
-  await page.getByRole('button', { name: '节点运行详情' }).click();
-  const pauseBranch = page.getByRole('button', { name: '暂停此工作流', exact: true });
+  const pauseBranch = page.getByRole('button', { name: '暂停此批次', exact: true });
   await pauseBranch.waitFor();
   await shot(page, '04-运行详情');
-  await annotated(page, '04-运行详情', [[pauseBranch, '8 独立暂停当前工作流']]);
+  await annotated(page, '04-运行详情', [[pauseBranch, '8 独立暂停当前批次']]);
   await pauseBranch.click();
   const before = await page.evaluate(key => JSON.parse(window.__hawkDemoMemory.strings.get(key)).executors.find(e => e.id === 'phase3-branch').branchRun.stages[2].processed, store);
   await page.waitForTimeout(2600);
   const after = await page.evaluate(key => JSON.parse(window.__hawkDemoMemory.strings.get(key)).executors.find(e => e.id === 'phase3-branch').branchRun.stages[2].processed, store);
   assert.equal(after, before);
-  await page.getByRole('button', { name: '恢复此工作流', exact: true }).click();
-  await page.locator('.ant-drawer-open .ant-drawer-footer button').first().click();
+  await page.getByRole('button', { name: '恢复此批次', exact: true }).click();
   await page.waitForFunction(key => {
     const e = JSON.parse(window.__hawkDemoMemory.strings.get(key))?.executors.find(item => item.id === 'phase3-branch');
     return e?.branchRun?.stages[1].targetReached && e.branchRun.stages[2].products > 8;
