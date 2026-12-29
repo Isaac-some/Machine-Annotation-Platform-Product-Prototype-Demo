@@ -1,11 +1,11 @@
 "use client";
 import { showDiagnosisHistory, useBatchDiagnosisStatus } from "../diagnoser";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { dismissLinkedPanel, useRouter } from "@/lib/demo-navigation";
-import { Alert, Breadcrumb, Button, Divider, Form, Input, InputNumber, message, Modal, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
-import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, StopOutlined } from "@ant-design/icons";
+import { Alert, Breadcrumb, Button, Divider, Form, Input, InputNumber, message, Modal, Popover, Progress, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { CaretRightOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, InfoCircleOutlined, MinusOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, RedoOutlined, RightOutlined, StopOutlined } from "@ant-design/icons";
 import { NODE_STATUS, STATUS_PILL, type BatchNode, type BatchRow, type BatchStatus, type BatchSystemConfig, type NodeSpeedConfig } from "../data/mock-batches";
 import { readWorkspace, useWorkspace, writeWorkspace } from "../data/local-workspace";
 import { BatchDeliveryStatus, DeliveryControls, FinishControl, downloadDelivery } from './delivery-controls';
@@ -18,6 +18,9 @@ import { canFinishBatch, canRetryBatch, hasBlockingBatchIssues, prepareBatchRetr
 import { BatchCommonControls } from './batch-common-controls';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
+import { MAAS_EXAMPLE, MAAS_KEY_LIMIT_ISSUE, MAAS_PRICE_LABEL, MAAS_PROJECT_BATCH_IDS, MAAS_PROJECT_ID, MAAS_PROJECT_PATH, canRunMaasAction, maasCostDetailsCsv, maasDemoBatch, maasRun, maasMoney, readMaasCostSnapshot, runMaasBatchAction, useMaasLedger } from '../data/maas-cost-demo';
+import { saveBatchFile } from '../data/batch-artifacts';
+import { MaasStreamCost } from './maas-stream-cost';
 import { incomingMapping } from './node-input-mapping';
 import { mappingIssue, withBatchOutputs } from '../data/executor-topology';
 
@@ -103,6 +106,9 @@ export function BatchDetailPage() {
   const showExample = query.get('example') === 'delivery';
   const scenario = projectId === 234 ? batchExperienceScenario(query.get('example'), batchId) : undefined;
   const permitted = canViewProject(account, project);
+  const batch = workspace.batches.find(item => item.id === batchId && item.projectId === projectId);
+  const maasExample = permitted && projectId === MAAS_PROJECT_ID && query.get('example') === MAAS_EXAMPLE &&
+    batch && MAAS_PROJECT_BATCH_IDS.includes(batch.id) ? batch : undefined;
   const [prepared, setPrepared] = useState<string>();
   const [failed, setFailed] = useState<string>();
   useEffect(() => {
@@ -121,7 +127,11 @@ export function BatchDetailPage() {
     const current = readWorkspace(), next = withDeliveryExamples(current);
     if (next !== current) writeWorkspace(next);
   }, [showExample]);
-  const batch = workspace.batches.find(item => item.id === batchId && item.projectId === projectId);
+  const maasState = query.get('maasState');
+  if (maasExample) return <MaasBatchExample key={`${maasExample.id}:${maasState}:${query.get('panel')}`} batch={maasExample}
+    state={maasState}
+    projectName={project?.name ?? '-'}
+    breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push(MAAS_PROJECT_PATH)}>项目详情</a> }, { title: '批次详情' }]} />} />;
   if (permitted && scenario && prepared !== scenario) return <Alert showIcon type={failed === scenario ? 'error' : 'info'}
     message={failed === scenario ? '演示数据准备失败，请刷新重试' : '正在准备演示数据…'} />;
   if (!permitted || !batch) return <div style={{ padding: 24 }}>{canViewProject(account, project) && query.get('demo') ? '正在准备演示数据…' : UNAVAILABLE}</div>;
@@ -132,8 +142,37 @@ export function BatchDetailPage() {
     breadcrumb={<Breadcrumb items={[{ title: <a onClick={() => router.push('/hawk/project')}>项目管理</a> }, { title: <a onClick={() => router.push('/hawk/project/detail/' + projectId)}>项目详情</a> }, { title: '批次详情' }]} />} />;
 }
 
+function MaasBatchExample({ batch: originalBatch, projectName, breadcrumb, state }: {
+  batch: BatchRow; projectName: string; breadcrumb: ReactNode; state: string | null;
+}) {
+  const { ledger } = useMaasLedger(true);
+  const run = maasRun(ledger, originalBatch.id);
+  const [updates, setUpdates] = useState<Partial<BatchRow>>({});
+  const [openedAt] = useState(Date.now);
+  const keyLimit = state === 'key-limit';
+  const readCosts = useCallback(() => readMaasCostSnapshot(originalBatch.id,
+    state === 'complete' || state === 'key-limit' ? state : undefined,
+    state === 'pending' ? openedAt : undefined), [originalBatch.id, state, openedAt]);
+  const batch = { ...maasDemoBatch(keyLimit ? { phase: 'paused' } : run, originalBatch), ...updates };
+  if (keyLimit) {
+    batch.batchIssues = [MAAS_KEY_LIMIT_ISSUE];
+    batch.nodes = batch.nodes.map(node => node.seq === 2 ? { ...node, status: '失败' } : node);
+    batch.cost = '¥ 0.00';
+    batch.costResources = [];
+  }
+  return <BatchDetailPanel batch={batch} projectName={projectName} breadcrumb={breadcrumb}
+    onUpdate={patch => setUpdates(previous => ({ ...previous, ...patch }))}
+    maasDemo={{
+      canAction: action => keyLimit ? action === '启动' : canRunMaasAction(run, action),
+      onAction: action => runMaasBatchAction(originalBatch.id, action),
+      readCosts,
+      keyLimit,
+    }} />;
+}
+
 export interface BatchExecutionContext {
   runMode?: 'batch' | 'stream';
+  maasTimeQuery?: boolean;
   activeRunMs?: number;
   showRunClock?: boolean;
   showBatchCaption?: boolean;
@@ -149,9 +188,15 @@ export interface BatchExecutionContext {
 }
 
 /** Shared by the project batch route and the executor workbench. */
-export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, execution }: {
+export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, execution, maasDemo }: {
   batch: BatchRow; projectName: string; onUpdate: (patch: Partial<BatchRow>) => void;
   breadcrumb?: ReactNode; execution?: BatchExecutionContext;
+  maasDemo?: {
+    canAction: (action: string) => boolean;
+    onAction: (action: string) => void;
+    readCosts: () => ReturnType<typeof readMaasCostSnapshot>;
+    keyLimit: boolean;
+  };
 }) {
   const query = useSearchParams();
   const batchId = batch.id;
@@ -201,8 +246,26 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     query.get('panel') === 'failure' || (query.get('panel') === 'issue' &&
       (!query.has('batchId') || Number(query.get('batchId')) === batch.id))
   );
+  const [failureRecordsOpen, setFailureRecordsOpen] = useState(false);
   const [configForm] = Form.useForm<BatchSystemConfig>();
-  const [costTarget, setCostTarget] = useState<"batch" | number | null>(null);
+  const [costTarget, setCostTarget] = useState<"batch" | number>("batch");
+  const initialCostOpen = query.get('panel') === 'cost' && Boolean(maasDemo || execution?.maasTimeQuery);
+  const [costOpen, setCostOpen] = useState(initialCostOpen);
+  const [exportingMaasCosts, setExportingMaasCosts] = useState(false);
+  const [confirmMaasExport, setConfirmMaasExport] = useState(false);
+  const [maasCostSnapshot, setMaasCostSnapshot] = useState<ReturnType<typeof readMaasCostSnapshot>>();
+  const readMaasCosts = maasDemo?.readCosts;
+  useEffect(() => {
+    if (!initialCostOpen || !readMaasCosts) return;
+    let active = true;
+    queueMicrotask(() => { if (active) setMaasCostSnapshot(readMaasCosts()); });
+    return () => { active = false; };
+  }, [initialCostOpen, readMaasCosts]);
+  const openCostDetails = (target: "batch" | number) => {
+    if (target === "batch" && readMaasCosts) setMaasCostSnapshot(readMaasCosts());
+    setCostTarget(target);
+    setCostOpen(true);
+  };
   const [inputOpen, setInputOpen] = useState(false);
   const [inputValue, setInputValue] = useState("");
   const [scale, setScale] = useState(1);
@@ -316,6 +379,14 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const changeStatus = (status: BatchStatus, action: string) => {
     if (execution) { execution.onAction(action); return; }
     try {
+      if (maasDemo) {
+        if (maasDemo.keyLimit) {
+          msg.warning({ key: 'maas-key-limit', content: 'MAAS 租户 Key 已达上限（500/500），本次未发起模型调用。' });
+          return;
+        }
+        maasDemo.onAction(action);
+        return;
+      }
       if (action === '结束') { writeWorkspace(finishStandaloneBatch(readWorkspace(), batch.id)); return; }
       if (action === '重试') {
         const current = readWorkspace();
@@ -344,6 +415,38 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const costNode = typeof costTarget === "number" ? batch.nodes.find(node => node.seq === costTarget) : undefined;
   const costRows = typeof costTarget === "number" ? batch.nodeCostResources?.[costTarget] ?? [] : batch.costResources ?? [];
   const costAmount = costRows.length || execution?.runtimeDetails ? costNode ? costNode.cost : batch.cost : "¥ 0.00";
+  const maasCosts = costTarget === 'batch' ? maasCostSnapshot : undefined;
+  const streamingCosts = costTarget === 'batch' && Boolean(execution?.maasTimeQuery);
+  const showsMaas = costTarget === 'batch' && Boolean(maasDemo || streamingCosts);
+  const pullStatus = maasCosts?.status;
+  const remaining = pullStatus ? pullStatus.total - pullStatus.completed : 0;
+  const downloadMaasCosts = async () => {
+    if (!maasCosts || !pullStatus?.total || exportingMaasCosts) return;
+    setConfirmMaasExport(false);
+    setExportingMaasCosts(true);
+    try {
+      const file = await maasCostDetailsCsv([{ batch, costs: maasCosts }]);
+      saveBatchFile(`batch-${batchId}-maas-cost-details.csv`, file);
+      msg.success(`已开始下载 ${n(pullStatus.total)} 条请求明细`);
+    } catch {
+      msg.error('明细生成失败，请重试');
+    } finally {
+      setExportingMaasCosts(false);
+    }
+  };
+  const costTable = <Table
+    size={showsMaas ? "small" : "middle"}
+    pagination={false}
+    rowKey="name"
+    dataSource={costRows}
+    scroll={showsMaas ? { x: 520 } : undefined}
+    columns={[
+      { title: "资源", dataIndex: "name" },
+      { title: "用量", dataIndex: "usage" },
+      { title: "单价 (micro_yuan)", dataIndex: "price" },
+      { title: "预估成本", dataIndex: "cost" },
+    ]}
+  />;
   const info = [["批次 ID", String(batch.id)], ["工作流名称", batch.workflow], ["批次名称", batch.name], ["交付数据量", n(batch.total)], ["成功数量", n(batch.success)], ["失败数量", n(batch.failed)], ["已过滤数量", n(batch.filtered)], ["交付素材", batch.material], ["创建时间", batch.createdAt], ["更新时间", batch.updatedAt], ["项目名称", projectName], ["MasterIP", "-"]];
 
   return <div className={'hawk-batch-page' + (execution ? ' hawk-batch-embedded' : '')}>
@@ -359,12 +462,12 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
           <Button onClick={() => { configForm.setFieldsValue({ ...DEFAULT_CONFIG, ...batch.systemConfig, redis: { ...DEFAULT_CONFIG.redis, ...batch.systemConfig?.redis } }); setConfigOpen(true); }}>配 置</Button>
         </Space>
       </div>
-      {execution && execution.showBatchCaption !== false && <div className="hawk-batch-executor-caption"><strong>{batch.name}</strong><span>批次 ID {batch.id} · {batch.workflow}</span></div>}
+      {(maasDemo || (execution && execution.showBatchCaption !== false)) && <div className="hawk-batch-executor-caption"><strong>{batch.name}</strong><span>批次 ID {batch.id} · {batch.workflow}</span></div>}
       <div className="hawk-batch-metrics-cost">
         <div className="hawk-batch-metrics">{[[n(batch.total), "总数", "#111827"], [n(batch.success), "成功", "#52c41a"], [n(batch.failed), "失败", "#ff4d4f"], [n(batch.filtered), "已过滤", "#faad14"], ...(execution?.runtimeDetails && batch.total >= 0 ? [[n(Math.max(0,batch.total - batch.success - batch.failed - batch.filtered)), "未处理", "#68717b"]] : [])].map(([value, label, color]) => <div key={label}><strong style={{ color }}>{value}</strong><span>{label}</span></div>)}</div>
         <div className="hawk-batch-runtime-cost">
         {execution?.showRunClock && <div className="hawk-batch-runtime"><span title="只累计实际处理数据的时间；成功＋失败＋过滤等于已知输入总数时停表。等待新数据仍可保持运行中，时长不增长。">实际运行时长 ⓘ</span><strong aria-label="批次实际运行时长">{execution.activeRunMs === undefined ? '—' : [Math.floor(execution.activeRunMs / 3600000), Math.floor(execution.activeRunMs / 60000) % 60, Math.floor(execution.activeRunMs / 1000) % 60].map(value => String(value).padStart(2, '0')).join(':')}</strong></div>}
-        <div className="hawk-batch-estimate"><span>{execution?.runtimeDetails ? '批次实际成本' : '批次预估成本'}</span><div><strong>{batch.cost === "-" ? "¥ 0.00" : batch.cost}</strong><Button type="link" onClick={() => setCostTarget("batch")}>查看成本详情 <RightOutlined /></Button></div></div>
+        <div className="hawk-batch-estimate"><span>{execution?.runtimeDetails ? '批次实际成本' : '批次预估成本'}</span><div><strong>{batch.cost === "-" ? "¥ 0.00" : batch.cost}</strong><Button type="link" onClick={() => openCostDetails("batch")}>查看成本详情 <RightOutlined /></Button></div></div>
         </div>
       </div>
       <div className="hawk-batch-header-bottom">
@@ -375,10 +478,13 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
           </Space>
         </div>
-        <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => !execution?.runtimeDetails && (execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title))).map(action => action.title === "结束" ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
+        <Space className="hawk-batch-actions" size={10} wrap>{actions.filter(action => !execution?.runtimeDetails && (execution?.runMode !== 'stream' || ['暂停','启动','重试'].includes(action.title))).map(action => action.title === "结束" && !maasDemo ? <FinishControl key={action.title} batchId={batch.id} disabled={execution ? !execution.canAction(action.title) : !action.enabled} onFinish={() => changeStatus(action.status, action.title)} /> : <Button key={action.title} icon={action.icon} disabled={maasDemo ? !maasDemo.canAction(action.title) : execution ? !execution.canAction(action.title) : !action.enabled} onClick={() => changeStatus(action.status, action.title)}>{action.title}</Button>)}</Space>
       </div>
     </div>
-    <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen} detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen} onLocateNode={seq=>{setThroughputOpen(false);setConfigNodeSeq(seq);}} />
+    <BatchCommonControls batch={batch} onUpdate={updateBatch} alarmOpen={alarmOpen} onAlarmOpenChange={setAlarmOpen}
+      detailsOpen={failureDetailsOpen} onDetailsOpenChange={setFailureDetailsOpen}
+      onLocateNode={seq => { setThroughputOpen(false); setConfigNodeSeq(seq); }}
+      allowFailureRetry={!maasDemo} />
     <div className="hawk-batch-graph" ref={graphRef} onPointerDown={event => {
       if ((event.target as HTMLElement).closest("button, a, .hawk-batch-minimap")) return;
       drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: offset.x, offsetY: offset.y }; event.currentTarget.setPointerCapture(event.pointerId);
@@ -402,17 +508,40 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
           const d = sameRow ? "M" + startX + " " + startY + " H" + endX : "M" + startX + " " + startY + " V" + (startY + 40) + " H" + endX + " V" + endY;
           return <g key={node.seq}><path d={d} fill="none" stroke="#475569" strokeWidth="1.4" strokeDasharray="4 4" strokeLinejoin="round" /><circle cx={startX} cy={startY} r={4.5} fill="#334155" /><circle cx={endX} cy={endY} r={4.5} fill="#334155" /></g>;
         })}</svg>
-        {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} selected={configNodeSeq === node.seq} onConfigure={() => { setThroughputOpen(false); setConfigNodeSeq(node.seq); }} retryEnabled={!execution && canRetryBatch(batch)} onCost={() => setCostTarget(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
+        {batch.nodes.map((node, index) => <div key={node.seq} style={{ position: "absolute", left: position(index).x, top: position(index).y }}><FlowNodeCard node={node} selected={configNodeSeq === node.seq} onConfigure={() => { setThroughputOpen(false); setConfigNodeSeq(node.seq); }} retryEnabled={!maasDemo && !execution && canRetryBatch(batch)} onCost={() => openCostDetails(node.seq)} onRetry={() => { try { const w = readWorkspace(), current = w.batches.find(b => b.id === batch.id)!; const target = prepareBatchRetry(current, node.seq); writeWorkspace({ ...w, batches: w.batches.map(b => b.id === batch.id ? target : b) }); } catch (e) { msg.error(e instanceof Error ? e.message : "重试准备失败"); } }} /></div>)}
       </div>
       <div className="hawk-batch-zoom"><Button aria-label="缩小画布" type="text" size="small" icon={<MinusOutlined />} onClick={() => zoom(scale - 0.1)} /><span>{Math.round(scale * 100)}%</span><Button aria-label="放大画布" type="text" size="small" icon={<PlusOutlined />} onClick={() => zoom(scale + 0.1)} /><Button aria-label="适应画布" type="text" size="small" icon={<ExpandOutlined />} onClick={fitView} /></div>
-      <BatchDiagnosisButton projectId={batch.projectId} batchId={batch.id} />
+      {!maasDemo && <BatchDiagnosisButton projectId={batch.projectId} batchId={batch.id} />}
       <button className="hawk-batch-minimap" aria-label="小地图：适应画布" onClick={fitView}><svg viewBox={"-30 -30 " + (graphWidth + 60) + " " + (graphHeight + 60)}>{batch.nodes.map((node, index) => <rect key={node.seq} x={position(index).x} y={position(index).y} width={NODE_W} height={NODE_H} rx={8} fill="#fff" stroke="#cbd5e1" strokeWidth={4} />)}<rect x={-offset.x / scale} y={-offset.y / scale} width={viewport.width / scale} height={viewport.height / scale} fill="none" stroke="#91caff" strokeWidth={3} /></svg></button>
     </div>
     <div className="hawk-batch-resources">
       <div className="hawk-batch-resource-input"><span>输入资源</span><Typography.Text ellipsis={{ tooltip: batch.inputResource }}>{batch.inputResource || (execution?.waiting ? '等待前置批次产出' : execution ? '待配置输入' : '-')}</Typography.Text><Tooltip title="复制输入资源"><Button aria-label="复制输入资源" type="text" size="small" icon={<CopyOutlined />} disabled={!batch.inputResource} onClick={() => copy(batch.inputResource)} /></Tooltip><Tooltip title="导出本地资源元数据 JSON"><Button aria-label="导出输入资源元数据" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("input")} /></Tooltip><Button aria-label="编辑输入资源" type="text" size="small" icon={<EditOutlined />} disabled={configurationReadOnly} onClick={() => { if (execution) { execution.onEditInput(); return; } setInputValue(batch.inputResource); setInputOpen(true); }} /></div>
-      <div className="hawk-batch-resource-delivery"><span>交付文件</span><Typography.Text ellipsis={{ tooltip: batch.deliveryResource }}>{batch.deliveryResource || "-"}</Typography.Text>{batch.deliveryResource && <><Button aria-label="复制交付资源" type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(batch.deliveryResource!)} /><Tooltip title="下载交付文件；旧资源仅提供原有元数据"><Button aria-label="下载交付文件" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("delivery")} /></Tooltip></>}<DeliveryControls batchId={batch.id} /></div>
+      <div className="hawk-batch-resource-delivery">
+        <span>交付文件</span><Typography.Text ellipsis={{ tooltip: batch.deliveryResource }}>{batch.deliveryResource || "-"}</Typography.Text>
+        {batch.deliveryResource && <>
+          <Button aria-label="复制交付资源" type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(batch.deliveryResource!)} />
+          <Tooltip title={maasDemo ? "下载交付文件" : "下载交付文件；旧资源仅提供原有元数据"}><Button aria-label="下载交付文件" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("delivery")} /></Tooltip>
+        </>}
+        {!maasDemo && <DeliveryControls batchId={batch.id} />}
+      </div>
+      {maasDemo && <section className="hawk-batch-failure-files">
+      <Button className="hawk-batch-resource-failed" aria-expanded={failureRecordsOpen}
+        onClick={() => setFailureRecordsOpen(open => !open)}>
+        失败&被过滤&未处理记录 <CaretRightOutlined rotate={failureRecordsOpen ? 90 : 0} />
+      </Button>
+      {failureRecordsOpen && <div className="hawk-batch-failure-files-content">
+        <div><span>失败</span>{batch.failed ? <><Typography.Text ellipsis>tos://…/error.csv</Typography.Text>
+          <Button aria-label="复制失败文件链接" type="link" onClick={() => copy(`tos://demo/batch-${batch.id}/error.csv`)}>复制</Button>
+          <Button aria-label="下载失败文件" type="link" onClick={() => saveBatchFile(`batch-${batch.id}-error.csv`, new Blob(['数据主键,错误说明\n' + (batch.failureDetails ?? []).map(row => `${row.rowkey},${row.message}`).join('\n')], { type: 'text/csv;charset=utf-8' }))}>下载</Button>
+        </> : <Typography.Text type="secondary">0 条</Typography.Text>}</div>
+        <div><span>被过滤</span>{batch.filtered ? <><Typography.Text ellipsis>tos://…/filter.csv</Typography.Text>
+          <Button aria-label="复制被过滤文件链接" type="link" onClick={() => copy(`tos://demo/batch-${batch.id}/filter.csv`)}>复制</Button>
+          <Button aria-label="下载被过滤文件" type="link" onClick={() => saveBatchFile(`batch-${batch.id}-filter.csv`, new Blob(['数据主键\n'], { type: 'text/csv;charset=utf-8' }))}>下载</Button>
+        </> : <Typography.Text type="secondary">0 条</Typography.Text>}</div>
+      </div>}
+      </section>}
     </div>
-    <BatchDeliveryStatus batchId={batch.id} />
+    {!maasDemo && <BatchDeliveryStatus batchId={batch.id} />}
     {throughputOpen && <NodeThroughputDrawer
       batch={longThroughputDemo ? { ...batch, nodeSpeedSettings } : batch}
       demo={throughputDemo} longDemo={longThroughputDemo} overview={execution?.runtimeDetails}
@@ -446,14 +575,66 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <Form.Item name="collectionType" label="圈选集类型"><Select options={["图片", "视频", "音频", "文本", "其他"].map(value => ({ value, label: value }))} /></Form.Item>
       </Form>
     </Modal>
-    <Modal className="hawk-batch-cost-modal" title={<div>{costTarget === "batch" ? "批次成本详情" : "工作流节点成本详情"}<div className="hawk-batch-cost-title-detail">{costNode?.name ?? batch.name}</div></div>} open={costTarget !== null} width={1100} onCancel={() => setCostTarget(null)} footer={<Button type="primary" onClick={() => setCostTarget(null)}>知道了</Button>}>
-      <div className="hawk-batch-cost-layout">
-        <aside className="hawk-batch-cost-summary"><span>{execution?.runtimeDetails ? '模拟实际成本' : '预估成本'}</span><strong>{costAmount}</strong><p>{execution?.runtimeDetails ? costNode ? '该节点暂无独立成本明细。' : '当前批次在本地模拟中已发生的费用。' : '按供应商参考价和已记录用量动态更新。'}</p></aside>
-        <div className="hawk-batch-cost-details"><div className="hawk-batch-cost-caption"><strong>资源明细</strong><span>{costRows.length} 项资源</span></div>
-          <Table size="middle" pagination={false} rowKey="name" dataSource={costRows} columns={[{ title: "资源", dataIndex: "name" }, { title: "用量", dataIndex: "usage" }, { title: "单价 (micro_yuan)", dataIndex: "price" }, { title: "预估成本", dataIndex: "cost" }]} />
+    <Modal
+      className={showsMaas ? "hawk-batch-cost-modal hawk-maas-cost-modal" : "hawk-batch-cost-modal"}
+      title={<div>{costTarget === "batch" ? "批次成本详情" : "工作流节点成本详情"}<div className="hawk-batch-cost-title-detail">{costNode?.name ?? batch.name}</div></div>}
+      open={costOpen}
+      width={showsMaas ? 900 : 1100}
+      centered={showsMaas}
+      destroyOnHidden={streamingCosts}
+      onCancel={() => setCostOpen(false)}
+      footer={<Button type="primary" onClick={() => setCostOpen(false)}>知道了</Button>}
+    >
+      {showsMaas ? <div className="hawk-cost-cards">
+        <section className="hawk-cost-card" aria-label="平台资源预估成本">
+          <header className="hawk-cost-card-heading">
+            <h3>平台资源预估成本</h3>
+          </header>
+          <div className="hawk-cost-card-metrics">
+            <div><span>预估总额</span><strong>{costAmount}</strong></div>
+          </div>
+          <div className="hawk-cost-card-table">{costTable}</div>
+          <p className="hawk-cost-card-note"><InfoCircleOutlined />按供应商参考价和用量估算，最终金额以实际结算为准。</p>
+        </section>
+        {streamingCosts && <MaasStreamCost tenant={projectName} />}
+        {maasCosts && pullStatus && <section className="hawk-cost-card hawk-cost-card-maas" aria-label="MAAS 费用">
+          <header className="hawk-cost-card-heading">
+            <Space size={[8, 4]} wrap><h3>MAAS 费用</h3><Tag color="blue">{MAAS_PRICE_LABEL}</Tag></Space>
+            <Button type="primary" icon={<DownloadOutlined />} loading={exportingMaasCosts} disabled={!pullStatus.total} onClick={() => {
+              if (remaining) setConfirmMaasExport(true);
+              else void downloadMaasCosts();
+            }}>导出全量数据</Button>
+          </header>
+          <div className="hawk-cost-card-metrics">
+            <div><span>{remaining ? '已统计费用' : '费用总额'}</span><strong>{remaining && !pullStatus.completed ? '—' : maasMoney(pullStatus.amountMicros)}</strong></div>
+            <div><span>请求总数</span><strong>{n(pullStatus.total)} <small>条</small></strong></div>
+          </div>
+          {pullStatus.total > 0 && <div className="hawk-cost-card-status">
+            <div><strong>数据记录</strong><span>已补齐 {n(pullStatus.completedRows)} 条，还差 {n(pullStatus.remainingRows)} 条</span></div>
+            {remaining > 0 && <div>
+              <strong>请求费用</strong>
+              <span>已匹配 {n(pullStatus.completed)} 条，待出账 {n(remaining)} 条</span>
+              <Progress aria-label="请求费用匹配进度" percent={pullStatus.percent} size="small" />
+              <span>预计还需约 {pullStatus.remainingSeconds >= 60 ? `${Math.ceil(pullStatus.remainingSeconds / 60)} 分钟` : `${pullStatus.remainingSeconds} 秒`}</span>
+            </div>}
+            {remaining > 0 && <div className="hawk-maas-pending-note"><InfoCircleOutlined />部分费用尚未出账，重新打开可查看最新进度。</div>}
+          </div>}
+        </section>}
+      </div> : <>
+        <div className="hawk-batch-cost-layout">
+          <aside className="hawk-batch-cost-summary"><span>{execution?.runtimeDetails ? '模拟实际成本' : '预估成本'}</span><strong>{costAmount}</strong><p>{execution?.runtimeDetails ? costNode ? '该节点暂无独立成本明细。' : '当前批次在本地模拟中已发生的费用。' : '按供应商参考价和已记录用量动态更新。'}</p></aside>
+          <div className="hawk-batch-cost-details">
+            <div className="hawk-batch-cost-caption"><strong>资源明细</strong><span>{costRows.length} 项资源</span></div>
+            {costTable}
+          </div>
         </div>
-      </div>
-      <div className="hawk-batch-cost-note">{execution?.runtimeDetails ? '资源级真实结算数据待接入。' : 'ⓘ　以上金额根据供应商参考价格及当前用量估算，仅供成本参考，最终金额以实际结算结果为准。'}</div>
+        <div className="hawk-batch-cost-note">{execution?.runtimeDetails ? '资源级真实结算数据待接入。' : 'ⓘ　平台资源费用按供应商参考价格和用量估算，最终金额以实际结算结果为准。'}</div>
+      </>}
+    </Modal>
+    <Modal title="费用尚未出齐，仍要导出？" open={confirmMaasExport} width={470}
+      cancelText="暂不导出" okText="继续导出" onCancel={() => setConfirmMaasExport(false)}
+      onOk={() => { void downloadMaasCosts(); }}>
+      <Typography.Paragraph>还有 <strong>{n(remaining)}</strong> 条请求待出账。本次仍将导出全部 <strong>{n(pullStatus?.total ?? 0)}</strong> 条请求，待出账记录的费用为留空状态。</Typography.Paragraph>
     </Modal>
     <Modal title="编辑输入资源" open={inputOpen} okText="保 存" cancelText="取 消" onCancel={() => setInputOpen(false)} onOk={() => { if (configurationReadOnly) return; if (!updateBatch({ inputResource: inputValue.trim() })) return; setInputOpen(false); msg.success("输入资源已应用于本次演示"); }}><Input value={inputValue} onChange={event => setInputValue(event.target.value)} placeholder="请输入 CID 或资源地址" /><Typography.Text type="secondary">仅更新本地原型中的资源引用。</Typography.Text></Modal>
   </div>;

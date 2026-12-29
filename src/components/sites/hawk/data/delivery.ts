@@ -120,8 +120,12 @@ export function exportMembers(job: ExportJob): ResultRecord[] {
 export function exportCsv(job: ExportJob): string {
   if (job.status !== 'succeeded') throw new Error('文件尚未生成完成');
   const fields = [...new Set(job.members.flatMap(row => Object.keys(row.values)))];
+  return serializeCsv([['rowkey', 'batch_id', 'input_order', 'completed_at', ...fields], ...exportMembers(job).map(row => [row.id, row.batchId, row.inputOrder, beijingTime(row.completedAt), ...fields.map(key => row.values[key] ?? '')])]);
+}
+
+export function serializeCsv(rows: Array<Array<string | number>>): string {
   const cell = (value: string | number) => '"' + String(typeof value === 'string' && /^[=+@\-\t\r]/.test(value) ? "'" + value : value).replaceAll('"', '""') + '"';
-  return '\uFEFF' + [['rowkey', 'batch_id', 'input_order', 'completed_at', ...fields], ...exportMembers(job).map(row => [row.id, row.batchId, row.inputOrder, beijingTime(row.completedAt), ...fields.map(key => row.values[key] ?? '')])].map(row => row.map(cell).join(',')).join('\r\n');
+  return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n');
 }
 
 /** Record only newly completed synthetic results; never invent legacy completion times. */

@@ -32,6 +32,7 @@ import { pmcReturnUrl } from '../data/pmc-bridge';
 import { beginDemoScenario } from '../data/executor-demo-scenarios';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { DemoAccountSelect, MessageCenter, useDemoAccount } from '../message-center';
+import { MAAS_STREAM_EXECUTOR_ID, withMaasStreamCostExample } from '../data/maas-stream-cost-demo';
 
 const STATES = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' } as const;
 const BATCH_ACTIONS: Record<string, ExecutorAction> = { 开始: 'start', 暂停: 'pause', 启动: 'resume', 结束: 'finish-batch' };
@@ -68,12 +69,17 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const query = useSearchParams();
   const id = query.get('id') ?? initialId ?? '';
   const example = query.get('example');
-  const showExample = example === 'delivery' || example === 'phase2' || example === 'phase3';
+  const maasStream = id === MAAS_STREAM_EXECUTOR_ID;
+  const seedMaasStream = maasStream && example === MAAS_STREAM_EXECUTOR_ID;
+  const showExample = seedMaasStream || example === 'delivery' || example === 'phase2' || example === 'phase3';
   useEffect(() => {
     if (!showExample) return;
-    const current = readWorkspace(), next = example === 'phase3' ? withPhase3Example(current, id) : example === 'phase2' ? withPhase2Examples(current) : withDeliveryExamples(current);
+    const current = readWorkspace();
+    const next = seedMaasStream ? withMaasStreamCostExample(current)
+      : example === 'phase3' ? withPhase3Example(current, id)
+        : example === 'phase2' ? withPhase2Examples(current) : withDeliveryExamples(current);
     if (next !== current) writeWorkspace(next);
-  }, [showExample, example, id]);
+  }, [showExample, example, id, seedMaasStream]);
   const workspace = useWorkspace();
   const account = useDemoAccount();
   const found = workspace.executors.find(item => item.id === id);
@@ -291,6 +297,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
         {runtime?.phase === 'retrying' && <Alert type="info" showIcon message={`仅重试当前批次失败数据 · 第 ${runtime.retryCounts?.[current?.id] ?? 1} 次（本地模拟）`} />}
         {viewed ? <><div className="hawk-executor-viewing"><span>查看批次 {viewedIndex + 1} / {batches.length}{runtime?.state === 'running' && runtime.phase === 'exporting' && viewed.id === current?.id ? ' · 本地模拟导出中' : ''}{settings.mode === 'target' && currentRate !== null ? ` · 当前批次成功率 ${currentRate.toFixed(1)}%` : ''}</span><div className="hawk-executor-batch-caption"><strong>{viewed.name}</strong><span>批次 ID {viewed.id} · {viewed.workflow}</span></div></div><BatchDetailPanel key={viewed.id} batch={viewed} projectName={workspace.projects.find(project => project.id === executor.projectId)?.name ?? '未关联项目'} onUpdate={updateBatch} execution={{
           runMode: executor.runMode,
+          maasTimeQuery: maasStream && executor.runMode === 'stream',
           activeRunMs: executor.runMode === 'stream' ? (runtime?.started ? executor.stream?.stageActiveMs?.[viewedIndex] : 0) : undefined,
           showRunClock: executor.runMode === 'stream' && !branchMode,
           showBatchCaption: false,

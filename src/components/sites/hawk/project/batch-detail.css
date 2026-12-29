@@ -13,6 +13,7 @@
 .hawk-batch-info-button.ant-btn{position:absolute;left:0;top:0;height:46px;padding-inline:18px;border-color:#dbe6f7;border-radius:12px 12px 12px 0;z-index:4;box-shadow:0 1px 3px #00000005}.hawk-batch-info-button .anticon{font-size:11px;color:#64748b}.hawk-batch-info{width:309px}.hawk-batch-info>div{display:flex;padding:7px 0;border-bottom:1px solid #f1f5f9;gap:12px;font-size:13px}.hawk-batch-info>div>span:first-child{width:96px;color:#8a94a6;flex-shrink:0}.hawk-batch-info>div>span:last-child{overflow-wrap:anywhere}
 .hawk-batch-zoom{position:absolute;top:0;right:0;display:flex;align-items:center;padding:2px 6px;border:1px solid #dbe6f7;border-radius:12px;z-index:4;background:#fff;height:30px}.hawk-batch-zoom .ant-btn{height:24px;width:24px;padding:0}.hawk-batch-zoom>span{font-size:12px;width:40px;text-align:center}.hawk-batch-minimap{position:absolute;right:0;bottom:10px;width:152px;height:82px;padding:5px;border:1px solid #dbe6f7;background:#ffffffea;border-radius:8px;z-index:4;cursor:pointer}.hawk-batch-minimap svg{width:100%;height:100%;pointer-events:none}
 .hawk-batch-resources{display:flex;gap:12px;padding:10px;border:1px solid #e8edf4;border-radius:18px;background:#f8fafc;margin-top:8px;min-height:68px;box-sizing:border-box;align-items:stretch}.hawk-batch-resources>div{display:flex;gap:8px;align-items:center;border-radius:12px;padding:8px 16px;min-width:0;border:1px solid #dbe6f7}.hawk-batch-resource-input{width:360px;background:#fff}.hawk-batch-resource-delivery{flex:1;background:#eff6ff}.hawk-batch-resources>div>span:first-child{font-size:13px;flex-shrink:0;color:#64748b}.hawk-batch-resources .ant-typography{min-width:0;color:#1890ff;font-size:13px}.hawk-batch-resources .ant-btn{padding:0;flex-shrink:0;height:24px;color:#1890ff}.hawk-batch-resource-input>.ant-btn:last-child{margin-left:auto;color:#111827}.hawk-batch-resource-failed.ant-btn{height:auto;min-width:180px;background:#fff3f3;border-color:#ffcccc;color:#64748b;padding:8px 16px;border-radius:12px;font-size:13px}
+.hawk-batch-resource-delivery{flex-wrap:wrap}.hawk-batch-failure-files{position:relative;display:flex;align-items:stretch;flex:0 0 240px;min-width:210px}.hawk-batch-failure-files>.hawk-batch-resource-failed.ant-btn{display:flex;justify-content:space-between;align-items:center;width:100%;background:#fff3f3;border-color:#ffd1d1}.hawk-batch-failure-files-content{position:absolute;z-index:8;right:0;bottom:calc(100% + 8px);width:min(640px,calc(100vw - 48px));padding:12px 16px;background:#fff3f3;border:1px solid #ffd1d1;border-radius:14px;box-shadow:0 8px 28px #1223421f}.hawk-batch-failure-files-content>div{display:flex;align-items:center;gap:10px;min-height:38px}.hawk-batch-failure-files-content>div>span:first-child{width:72px;flex:0 0 72px;color:#64748b;font-weight:600}.hawk-batch-failure-files-content>div>.ant-typography{flex:1;min-width:0;color:#1f2937}.hawk-batch-failure-files-content>.ant-btn{margin-top:6px;padding-inline:0}
 .hawk-batch-fields{display:flex;flex-direction:column;gap:12px;margin:16px 0}.hawk-batch-fields>div{display:flex;gap:8px}.hawk-batch-fields .ant-select{flex:1}
 .hawk-batch-config .ant-modal-body{max-height:70vh;overflow-y:auto;padding-right:4px}.hawk-batch-config form{margin-top:20px}.hawk-batch-config .ant-form-item-label>label{color:#888;font-size:14px}.hawk-batch-config-group{padding:16px 12px;border:1px solid #f0f0f0;background:#fafafa;border-radius:8px}.hawk-batch-config-group>.ant-form-item:last-child{margin-bottom:0}.hawk-batch-config-group .ant-form-item-label{flex:0 0 120px!important}.hawk-batch-config-group .ant-input-number{width:100%}
 .hawk-batch-cost-modal .ant-modal-content{padding:0;overflow:hidden}.hawk-batch-cost-modal .ant-modal-header{padding:16px 24px;margin:0;border-bottom:1px solid #e5e7eb}.hawk-batch-cost-title-detail{font-size:12px;color:#94a3b8;margin-top:4px}.hawk-batch-cost-layout{display:flex;min-height:460px}.hawk-batch-cost-summary{width:280px;flex-shrink:0;padding:20px 24px;background:#f8fbff;border-right:1px solid #e5e7eb;display:flex;flex-direction:column}.hawk-batch-cost-summary>span{font-size:14px;color:#475569;font-weight:600}.hawk-batch-cost-summary>strong{font-size:28px;line-height:40px;margin-top:4px}.hawk-batch-cost-summary>b{align-self:flex-start;padding:6px 10px;color:#1677ff;border-radius:5px;background:#e6f4ff;font-size:14px;margin-top:16px}.hawk-batch-cost-summary>p{font-size:14px;color:#7b8796;line-height:24px;margin-top:28px}.hawk-batch-cost-details{flex:1;min-width:0;padding:20px 16px}.hawk-batch-cost-caption{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.hawk-batch-cost-caption>strong{color:#475569}.hawk-batch-cost-caption>span{font-size:12px;color:#8a94a6}.hawk-batch-cost-note{border-top:1px solid #bae0ff;border-bottom:1px solid #e5e7eb;background:#eff6ff;color:#7b8796;padding:16px 24px;font-size:14px}.hawk-batch-cost-modal .ant-modal-footer{padding:16px 24px;margin:0}
@@ -76,3 +77,121 @@
 @media (prefers-reduced-motion: reduce) { .hawk-diagnosis-spinner { animation: none; } }
 .hawk-batch-boundary { pointer-events:auto; display:grid; justify-items:center; gap:8px; padding:16px 24px; border-radius:10px; background:white; border:1px solid #dae5f3; box-shadow:0 2px 8px #d7e2f14a; color:#64748b }
 .hawk-batch-boundary strong { font-size:15px; color:#142138 }
+
+.hawk-maas-cost-modal .ant-modal-content {
+  border-radius: 18px;
+  box-shadow: 0 18px 54px #15294b29;
+}
+.hawk-maas-cost-modal .ant-modal-header {
+  padding: 18px 24px 16px;
+  border-bottom-color: #e7edf4;
+}
+.hawk-maas-cost-modal .ant-modal-title { font-size: 18px; color: #18253a; }
+.hawk-maas-cost-modal .hawk-batch-cost-title-detail { font-weight: 400; color: #64748b; }
+.hawk-maas-cost-modal .ant-modal-body {
+  max-height: calc(100dvh - 180px);
+  overflow-y: auto;
+  background: #f5f7fb;
+}
+.hawk-maas-cost-modal .ant-modal-footer {
+  border-top: 1px solid #e7edf4;
+  padding: 14px 24px;
+}
+.hawk-maas-cost-modal .ant-btn { border-radius: 8px; }
+.hawk-cost-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px 24px;
+}
+.hawk-cost-card {
+  min-width: 0;
+  padding: 16px 20px;
+  color: #18253a;
+  background: #fff;
+  border: 1px solid #e0e8f2;
+  border-radius: 14px;
+}
+.hawk-cost-card-maas { background: #f2f7ff; border-color: #d3e3fb; }
+.hawk-cost-card-heading {
+  min-height: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.hawk-cost-card-heading h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.hawk-cost-card-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 10px 0 14px;
+}
+.hawk-cost-card-metrics > div { display: grid; align-content: start; gap: 3px; }
+.hawk-cost-card-metrics span, .hawk-cost-card-note, .hawk-cost-card-status { font-size: 13px; color: #53647b; }
+.hawk-cost-card-metrics strong { font-size: 26px; line-height: 1.32; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hawk-cost-card-metrics small { font-size: 13px; font-weight: 400; }
+.hawk-cost-card-table { overflow: hidden; border: 1px solid #e7edf5; border-radius: 10px; }
+.hawk-cost-card-table .ant-table-thead > tr > th { background: #f5f7fb; color: #405169; font-weight: 600; }
+.hawk-cost-card-table .ant-table-tbody > tr:last-child > td { border-bottom: 0; }
+.hawk-cost-card-table th, .hawk-cost-card-table td { white-space: nowrap; }
+.hawk-cost-card-note {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 10px 0 0;
+}
+.hawk-cost-card-status {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #e7edf4;
+}
+.hawk-cost-card-status > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.hawk-cost-card-status strong { color: #405169; font-weight: 600; }
+.hawk-cost-card-maas .hawk-cost-card-status { border-top-color: #d5e4f9; }
+.hawk-cost-card-status .ant-progress { width: 144px; margin: 0; }
+.hawk-cost-card-status .ant-progress-text { color: #405169; font-variant-numeric: tabular-nums; }
+.hawk-cost-card-status .hawk-maas-pending-note { color: #375781; font-size: 12px; gap: 6px; }
+
+@media (max-width: 560px) {
+  .hawk-maas-cost-modal .ant-modal-header, .hawk-maas-cost-modal .ant-modal-footer { padding-inline: 16px; }
+  .hawk-cost-cards { padding: 12px; gap: 12px; }
+  .hawk-cost-card { padding: 14px; }
+  .hawk-cost-card-metrics { column-gap: 18px; }
+  .hawk-cost-card-metrics strong { font-size: clamp(19px, 5.5vw, 26px); }
+}
+
+.hawk-stream-cost .hawk-cost-card-heading > span,
+.hawk-stream-cost-tenant,
+.hawk-stream-cost-filters > div > span,
+.hawk-stream-cost form > p {
+  color: #53647b;
+  font-size: 13px;
+}
+.hawk-stream-cost-tenant { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 12px; }
+.hawk-stream-cost-tenant strong { color: #22344e; }
+.hawk-stream-cost-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+}
+.hawk-stream-cost-filters > div { min-width: 0; display: grid; gap: 5px; }
+.hawk-stream-cost-filters > .ant-btn { height: 38px; }
+.hawk-stream-cost form > p { margin: 8px 0 0; }
+.hawk-stream-cost form > p.hawk-stream-cost-error { color: #b42318; }
+.hawk-stream-cost-result { margin-top: 14px; padding: 12px 14px; border: 1px solid #d9e6f8; border-radius: 10px; background: #fff; }
+.hawk-stream-cost-placeholder { display: flex; align-items: center; gap: 10px; min-height: 36px; color: #53647b; font-size: 13px; }
+.hawk-stream-cost-result-title, .hawk-stream-cost-coverage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.hawk-stream-cost-result-range { margin: 4px 0 10px; color: #53647b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.hawk-stream-cost-delay { margin: 6px 0 10px; }
+.hawk-stream-cost-coverage { margin-left: auto; color: #53647b; font-size: 13px; }
+.hawk-stream-cost-coverage > strong { color: #22344e; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 700px) {
+  .hawk-stream-cost-filters { grid-template-columns: minmax(0, 1fr) auto; }
+  .hawk-stream-cost-filters > div { grid-column: 1 / -1; }
+  .hawk-stream-cost-coverage { margin-left: 0; }
+}

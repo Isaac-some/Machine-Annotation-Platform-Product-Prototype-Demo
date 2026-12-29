@@ -13,6 +13,8 @@ import { readWorkspace, useWorkspace, writeWorkspace, WORKSPACE_RESUME_EVENT } f
 import { ExecutorSourceControls } from './pipeline/executor-source-controls';
 import { canViewProject } from './data/message-center';
 import { useDemoAccount } from './message-center';
+import { MAAS_PROJECT_PATH } from './data/maas-cost-demo';
+import { MAAS_STREAM_COST_PATH } from './data/maas-stream-cost-demo';
 
 export function DemoLauncher() {
   const [open, setOpen] = useState(false), [error, setError] = useState('');
@@ -60,6 +62,8 @@ export function DemoLauncher() {
     }}>开始演示</Button>} />}
     {!open && !atWorkbench && <Button type="primary" shape={isEditor ? "circle" : "round"} size="large" aria-label="打开演示抽屉" title="演示与验收" icon={<PlayCircleOutlined />} style={{ position: 'fixed', left: isEditor ? 10 : 20, bottom: isEditor ? 35 : 20, height: 44, zIndex: 990, boxShadow: '0 4px 16px #1677ff44' }} onClick={() => setOpen(true)}>{!isEditor && "12.8 需求演示"}</Button>}
     <Drawer title="演示与验收" placement="left" width={420} open={open} onClose={() => setOpen(false)}>
+      <Button block style={{ marginBottom: 8 }} href={publicAsset(MAAS_PROJECT_PATH)}>MAAS 成本接入</Button>
+      <Button block style={{ marginBottom: 20 }} href={publicAsset(MAAS_STREAM_COST_PATH)}>MAAS 流式费用查询</Button>
       <h3 style={{ marginTop:0 }}>执行器三期</h3>
       <div style={{ display:'grid', gap:10 }}>
         {[

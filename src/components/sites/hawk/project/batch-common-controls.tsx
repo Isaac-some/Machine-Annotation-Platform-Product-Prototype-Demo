@@ -5,7 +5,11 @@ import { batchIssueDiagnosis, failureDiagnosis, showDiagnosis } from '../diagnos
 import type { BatchRow } from '../data/mock-batches';
 import { canRetryBatch, evaluateAlarm, newAlarm, prepareBatchRetry } from '../data/batch-common';
 import { readWorkspace, writeWorkspace } from '../data/local-workspace';
-export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenChange, detailsOpen, onDetailsOpenChange, onLocateNode }: {
+
+type Failure = NonNullable<BatchRow['failureDetails']>[number];
+const failureKey = (row: Failure) => JSON.stringify([row.nodeSeq, row.rowkey, row.errorCode, row.message]);
+
+export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenChange, detailsOpen, onDetailsOpenChange, onLocateNode, allowFailureRetry = true }: {
   batch: BatchRow;
   onUpdate: (p: Partial<BatchRow>) => void;
   alarmOpen: boolean;
@@ -13,6 +17,7 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
   detailsOpen: boolean;
   onLocateNode?: (seq: number) => void;
   onDetailsOpenChange: (open: boolean) => void;
+  allowFailureRetry?: boolean;
 }) {
   const [retry, setRetry] = useState(false), [node, setNode] = useState(batch.nodes[0]?.seq), [error, setError] = useState('');
   const [ratio, setRatio] = useState<number | null>(20), [clock, setClock] = useState(0);
@@ -31,7 +36,7 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
     setClock(now);
     onUpdate({ alarmDemo: evaluateAlarm(alarm, ratio ?? 0, true, now) });
   };
-  const canPrioritizeRetry = canRetryBatch(batch);
+  const canPrioritizeRetry = allowFailureRetry && canRetryBatch(batch);
   return <>
     {batch.retryTask && <div className="hawk-batch-retry-status" aria-live="polite">
       {batch.retryTask.phase === 'preparing' ? <>
@@ -111,7 +116,8 @@ export function BatchCommonControls({ batch, onUpdate, alarmOpen, onAlarmOpenCha
               <section aria-labelledby="row-failures-title">
                 <div className="hawk-batch-failure-heading"><strong id="row-failures-title">逐条节点失败</strong><span>{batch.failureDetails?.length ?? 0} 条</span></div>
                 <Typography.Paragraph type="secondary">按原始记录逐条展示，保留原有顺序。选择具体节点与数据行进行诊断或定位。</Typography.Paragraph>
-                <Table size="small" pagination={false} scroll={{x:700}} rowKey={row => JSON.stringify([row.nodeSeq,row.rowkey,row.errorCode,row.message])} dataSource={batch.failureDetails ?? []} columns={[{title:'节点',dataIndex:'nodeSeq',render:n=>{const node=batch.nodes.find(x=>x.seq===n);return node?`${n} · ${node.name}`:'无法定位';}},{title:'rowkey',dataIndex:'rowkey'},{title:'错误类别',dataIndex:'errorCode'},{title:'说明',dataIndex:'message'},{title:'操作',render:(_, row)=><Space size={0}><Button type="link" onClick={()=>diagnose([row],false)}>诊断</Button><Button type="link" disabled={!batch.nodes.some(n=>n.seq===row.nodeSeq)} onClick={()=>{onDetailsOpenChange(false);onLocateNode?.(row.nodeSeq)}}>定位问题</Button></Space>}]}/>
+                <Table size="small" pagination={false} scroll={{x:700}} rowKey={failureKey} dataSource={batch.failureDetails ?? []}
+                  columns={[{title:'节点',dataIndex:'nodeSeq',render:n=>{const node=batch.nodes.find(x=>x.seq===n);return node?`${n} · ${node.name}`:'无法定位';}},{title:'rowkey',dataIndex:'rowkey'},{title:'错误类别',dataIndex:'errorCode'},{title:'说明',dataIndex:'message'},{title:'操作',render:(_, row)=><Space size={0}><Button type="link" onClick={()=>diagnose([row],false)}>诊断</Button><Button type="link" disabled={!batch.nodes.some(n=>n.seq===row.nodeSeq)} onClick={()=>{onDetailsOpenChange(false);onLocateNode?.(row.nodeSeq)}}>定位问题</Button></Space>}]}/>
                 {!batch.failureDetails?.length && <div className="hawk-batch-failure-empty">{batch.failed > 0 ? '失败记录整理中' : '当前没有逐条节点失败记录'}</div>}
               </section>
             </div>,
