@@ -85,7 +85,7 @@ export function failureDiagnosis(batch: BatchRow, rows: Failure[], category: boo
 请项目经理先在输入样本中确认实际文件格式及字段来源，将这几条的输入替换为符合要求的 CSV 文件，或修正错误关联。若真实格式已符合节点要求却仍报同样错误，再请交付研发核对该算子版本和实际输入绑定。` +
         `
 
-修改完成后，用相同受影响的数据单条复验。节点成功返回且下游产物符合预期，才算恢复。`,handoff:null
+修改完成后，用相同受影响的数据单条复验。节点成功返回且下游产物符合预期，才算恢复。`,handoff:{recipient:'delivery_rnd',summary:'这次检查的 3 份文件均为 JSON，格式复核节点要求 CSV。请交付研发确认输入格式与节点绑定后，再用原数据单条复验。'}
     };
   } else if (missingColumns.length) {
     publicSummary=`已核对输入表头缺少校验要求的字段 ${missingColumns.join('、')}，需要修正输入或字段映射。`;
@@ -337,7 +337,7 @@ function AccountDiagnoser({ account, path }: { account: AccountId; path: string 
         <FeedbackTopicPreview entry={active} />
       </>}
     </Modal>
-    <Modal title="通知相关人员" open={confirm} zIndex={1400} onCancel={() => setConfirm(false)} onOk={send} okText="确认发送" cancelText="取消">
+    <Modal title="确认通知研发" open={confirm} zIndex={1400} onCancel={() => setConfirm(false)} onOk={send} okText="确认发送" cancelText="取消">
       {active && <><p>通知对象</p><Select value={recipientRole} style={{ width: '100%', marginBottom: 12 }} options={['项目负责人','项目参与者','交付研发'].map(value => ({ value, label: value }))} onChange={setRecipientRole} /><p>消息内容</p><Input.TextArea value={notificationText} onChange={event => setNotificationText(event.target.value)} autoSize={{ minRows: 4, maxRows: 8 }} /><p>批次详情链接会随消息自动带入。</p><Typography.Text type="secondary">发送前可编辑消息内容，本地原型不实际发送。</Typography.Text></>}
     </Modal>
   </>;

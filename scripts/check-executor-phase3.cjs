@@ -53,6 +53,7 @@ async function start(page) {
 
 async function verifyTemplateLibrary(page) {
   await page.goto(`${base}/hawk/project/detail/?id=234&tab=executors`);
+  await page.waitForTimeout(1000);
   const newExecutor = page.getByRole('button', { name: '新建执行器' });
   const manual = page.getByRole('dialog', { name: '创建执行器' });
   const library = page.getByRole('dialog', { name: '执行器模板库' });
