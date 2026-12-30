@@ -303,8 +303,8 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
           showBatchCaption: false,
           mappingRequested: mappingBatchId === viewed.id,
           onMappingClosed: () => setMappingBatchId(undefined),
-          batchControl: branchStage && <Button disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>
-            {branchStage.paused ? '恢复此批次' : '暂停此批次'}
+          batchControl: branchStage && <Button autoInsertSpace={false} disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>
+            {branchStage.paused ? '恢复此批次' : '暂停'}
           </Button>,
           pendingRoutes: branchStage?.pendingRoutes?.length ? {
             count: branchStage.pendingRoutes.length,

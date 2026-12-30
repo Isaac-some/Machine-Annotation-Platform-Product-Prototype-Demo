@@ -88,7 +88,7 @@ function ExportTimeline({ jobs, firstResultAt, now, range }: { jobs: ExportJob[]
   </div>;
 }
 
-export function DeliveryControls({ batchId, executorId }: { batchId?: number; executorId?: string }) {
+export function DeliveryControls({ batchId, executorId, showActions = true }: { batchId?: number; executorId?: string; showActions?: boolean }) {
   const query = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -139,7 +139,7 @@ export function DeliveryControls({ batchId, executorId }: { batchId?: number; ex
     } catch (issue) { setError(issue instanceof Error ? issue.message : '本地保存失败，请重试'); }
     finally { submitting.current = false; }
   };
-  return <>{holder}<div className="hawk-delivery-actions"><Button aria-label={batchId !== undefined ? '导出' : '导出结果'} type={batchId !== undefined ? 'link' : 'default'} icon={<ExportOutlined />} onClick={show}>{batchId !== undefined ? '导出' : '导出结果'}</Button><Button aria-label={batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`} type={batchId !== undefined ? 'link' : 'default'} icon={<HistoryOutlined />} onClick={() => { setFocusedExport(null); setHistoryOpen(true); }}>{batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`}</Button></div>
+  return <>{holder}{showActions && <div className="hawk-delivery-actions"><Button aria-label={batchId !== undefined ? '导出' : '导出结果'} type={batchId !== undefined ? 'link' : 'default'} icon={<ExportOutlined />} onClick={show}>{batchId !== undefined ? '导出' : '导出结果'}</Button><Button aria-label={batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`} type={batchId !== undefined ? 'link' : 'default'} icon={<HistoryOutlined />} onClick={() => { setFocusedExport(null); setHistoryOpen(true); }}>{batchId !== undefined ? `记录（${jobs.length}）` : `导出记录（${jobs.length}）`}</Button></div>}
     <Modal title={<div className="hawk-settings-heading"><span>导出处理结果</span><p>选择本次交付的结果范围与文件顺序</p></div>} open={open} centered width={680} className="hawk-settings-modal hawk-export-modal" okText="生成交付文件" cancelText="取消" onCancel={() => setOpen(false)} onOk={submit} okButtonProps={{ disabled: Boolean(validation) || !count }}>
       <div className="hawk-export-form">
         <section className="hawk-settings-section hawk-export-origin">

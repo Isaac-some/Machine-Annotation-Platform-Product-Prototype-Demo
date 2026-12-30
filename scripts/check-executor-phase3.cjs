@@ -236,6 +236,9 @@ async function verifyCreation(page) {
 async function verifyWorkbench(page) {
   await page.goto(path('branch'));
   await page.getByRole('heading', { name: '执行器三期 · 分支目标' }).waitFor();
+  const progressTools = page.locator('.hawk-batch-progress-tools');
+  assert.equal(await progressTools.getByRole('button', { name: '导出', exact: true }).count(), 0);
+  assert.equal(await progressTools.getByRole('button', { name: /^记录（\d+）$/ }).count(), 0);
   const point = page.getByRole('button', { name: '定位 C · 视频质量复核' });
   await page.getByRole('button', { name: '输入及执行器配置' }).click();
   const config = page.getByRole('dialog', { name: /^执行器配置/ });
@@ -286,7 +289,7 @@ async function verifyWorkbench(page) {
   await page.getByRole('dialog', { name: '执行器成本详情' }).locator('.ant-modal-footer button').first().click();
   await start(page);
   await point.click();
-  const pauseBranch = page.getByRole('button', { name: '暂停此批次', exact: true });
+  const pauseBranch = page.getByRole('button', { name: '暂停', exact: true });
   await pauseBranch.waitFor();
   await shot(page, '04-运行详情');
   await annotated(page, '04-运行详情', [[pauseBranch, '8 独立暂停当前批次']]);

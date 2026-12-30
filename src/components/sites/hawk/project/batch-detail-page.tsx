@@ -202,6 +202,8 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
 }) {
   const query = useSearchParams();
   const batchId = batch.id;
+  const deliveryDemo = query.get('example') === 'delivery';
+  const linkedExportRecord = query.get('panel') === 'export-record' && Number(query.get('batchId')) === batchId;
   const configurationReadOnly = batch.status !== '初始化' || Boolean(execution && !execution.inputEditable);
   const [msg, contextHolder] = message.useMessage();
   const [fieldsOpen, setFieldsOpen] = useState(false);
@@ -495,7 +497,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
             {execution?.pendingRoutes && <Button type="link" onClick={execution.pendingRoutes.onOpen}>分流未处理 {execution.pendingRoutes.count} 条</Button>}
             <Button type="link" onClick={() => setFailureDetailsOpen(true)} disabled={batch.failed <= 0 && !batch.batchIssues?.length && !batch.failureDetails?.length}>失败详情</Button>
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
-            {!maasDemo && <DeliveryControls batchId={batch.id} />}
+            {!maasDemo && deliveryDemo && <DeliveryControls batchId={batchId} />}
           </Space>
         </div>
         <Space className="hawk-batch-actions" size={10} wrap>
@@ -573,6 +575,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         </div>}
       </section>
     </div>
+    {!maasDemo && !deliveryDemo && linkedExportRecord && <DeliveryControls batchId={batchId} showActions={false} />}
     {!maasDemo && <BatchDeliveryStatus batchId={batch.id} />}
     {throughputOpen && <NodeThroughputDrawer
       batch={longThroughputDemo ? { ...batch, nodeSpeedSettings } : batch}
