@@ -66,6 +66,12 @@ async function verifyInputs(page) {
   assert.ok(await panel.getByRole('radio',{name:'整批运行'}).isChecked());
   assert.equal(await csv.inputValue(),'tos://test/draft.csv');
   await stream.click();
+  await byButton(confirm,'取消').focus();
+  await page.keyboard.press('Escape');
+  await confirm.waitFor({state:'hidden'});
+  assert.ok(await panel.getByRole('radio',{name:'整批运行'}).isChecked());
+  assert.equal(await csv.inputValue(),'tos://test/draft.csv');
+  await stream.click();
   await byButton(confirm,'切换并填写圈选 ID').click();
   await cid.waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute('placeholder') === '请输入圈选 ID');

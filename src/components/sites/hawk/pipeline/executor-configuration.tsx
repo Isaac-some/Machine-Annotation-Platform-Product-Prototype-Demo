@@ -188,7 +188,8 @@ export function ExecutorConfiguration({ executor, initialSection, summary, onCan
     open centered width={800} className="hawk-settings-modal hawk-executor-configuration"
     afterOpenChange={open => { if (open && initialSection === 'execution') executionRef.current?.scrollIntoView({ block: 'start' }); }}
     okText="保存配置" confirmLoading={saving} okButtonProps={{ disabled: readOnly }}
-    cancelText={readOnly ? '关闭' : '取消'} onCancel={onCancel} onOk={save}>
+    cancelText={readOnly ? '关闭' : '取消'} keyboard={!confirmStreaming} maskClosable={!confirmStreaming}
+    onCancel={() => { if (!confirmStreaming) onCancel(); }} onOk={save}>
     <Form form={form} disabled={readOnly} layout="vertical" onValuesChange={onChange} initialValues={{
       ...initialInput, deliveryMode: executor.deliveryMode ?? 'sorted',
       resourceType: executor.resourceType, settings: executorSettings(executor.settings),
