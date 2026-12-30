@@ -4,12 +4,12 @@ import type { ExecutorAction } from './executor-runtime';
 import { executorSettings } from './executor-settings';
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import type { BatchRow } from './mock-batches';
-import { mappedValues, mappingIssue, relayIssue, totalProducts, workflowTopology, withBatchOutputs } from './executor-topology';
-import { matchesRoute, type RelayRule } from '../../../../../openhandle/app/lib/route-rules';
+import { mappedValues, mappingIssue, relayIssue, topologyIssue, totalProducts, workflowLinks, workflowTopology, withBatchOutputs } from './executor-topology';
+import { allocationMode, matchesRoute, nextAllocation, type RelayRule } from '../../../../../openhandle/app/lib/route-rules';
 import { numberField } from '../../../../../openhandle/app/lib/relay-ports';
 
 type Input = { row: number; fields?: ResultRecord['values'] };
-export type PendingRoute = { row: number; fields: ResultRecord['values']; blockedChild?: number };
+export type PendingRoute = { row: number; fields: ResultRecord['values']; blockedChild?: number; reason?: 'quota-exhausted' | 'branch-inactive' | 'unmatched' };
 type Stage = {
   pending: Input[];
   dispatched: Input[];
@@ -18,7 +18,7 @@ type Stage = {
   cost: number;
   received: number;
   unmatched?: number;
-  unmatchedSamples?: { row: number; field: string; value: string | number | null }[];
+  allocationCursor?: number;
   pendingRoutes?: PendingRoute[];
   paused?: boolean;
   targetReached?: boolean;
@@ -36,6 +36,9 @@ export type BranchRun = {
   stopping?: boolean;
   events: { id: string; stage: number; title: string; detail: string; at: number; panel: 'throughput' | 'branch-config' }[];
 };
+
+export const relayPendingCid = (batchId: number) => `CID://demo/batch-${batchId}/routing-unprocessed`;
+export const terminalOutputCid = (id: string, batchId: number) => `CID://demo/phase3/${id}/${batchId}/output`;
 
 const stageCost = [5, 10, 7];
 const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`;
@@ -101,7 +104,7 @@ export function applyBranchAction(workspace: LocalWorkspace, id: string, action:
   const batches = batchesFor(next, executor);
   if (action === 'start') {
     const effective = withBatchOutputs(executor, batches);
-    const issue = relayIssue(effective) ?? mappingIssue(effective, true);
+    const issue = topologyIssue(effective.flows, workflowLinks(effective)) ?? relayIssue(effective) ?? mappingIssue(effective, true);
     if (issue) throw new Error(issue);
     executor.branchRun = { routing: 'rules', admitted: 0, cost: 0, events: [], stages: executor.flows.map(() => ({ pending: [], dispatched: [], received: 0, processed: 0, products: 0, cost: 0, unmatched: 0 })) };
     runtime.started = true;
@@ -168,65 +171,49 @@ function branchExits(executor: LocalExecutor, children: number[][]) {
   return children.map(indices => indices.map(index => ({ index, rule: rules.get(executor.flows[index].id) })));
 }
 
-function routeInput(executor: LocalExecutor, exits: Exit[], row: number, values: ResultRecord['values']) {
+function quotasExhausted(run: BranchRun, exits: Exit[]) {
+  return exits[0]?.rule?.mode === 'quota' && exits.every(exit => run.stages[exit.index].received >= Number(exit.rule?.value));
+}
+
+function dispatchResult(executor: LocalExecutor, index: number, exits: Exit[], row: number, values: ResultRecord['values']) {
   const run = executor.branchRun!;
+  const stage = run.stages[index];
+  if (!exits.length) {
+    stage.products++;
+    return;
+  }
+  const mode = exits[0].rule?.mode;
   let child: number | undefined;
-  if (exits.length === 1 && !exits[0].rule) child = exits[0].index;
-  else if (!run.routing && exits.every(exit => !exit.rule)) {
-    // An already-started pre-rules demo must finish using its original allocation.
+  if (mode && allocationMode(mode)) {
+    const quotas = exits.map(exit => mode === 'quota' ? Number(exit.rule?.value) : Infinity);
+    const available = nextAllocation(quotas, exits.map(exit => run.stages[exit.index].received), stage.allocationCursor ?? 0);
+    if (available === undefined) {
+      (stage.pendingRoutes ??= []).push({ row, fields: values, reason: 'quota-exhausted' });
+      return;
+    }
+    child = exits[available].index;
+    stage.allocationCursor = (available + 1) % exits.length;
+  } else if (exits.length === 1 && !exits[0].rule) {
+    child = exits[0].index;
+  } else if (!run.routing && exits.every(exit => !exit.rule)) {
     const slot = executor.phase3Demo === 'total' && exits.length === 2
       ? Number((row - 1) % 25 >= 4) : (row - 1) % exits.length;
     child = exits[slot].index;
   } else {
     child = exits.find(({ rule }) => rule && matchesRoute(rule, values[rule.field]))?.index;
   }
-  if (child === undefined) return { routed: false } as const;
-  const destination = run.stages[child];
-  if (destination.paused || destination.targetReached || destination.complete) return { routed: false, blockedChild: child } as const;
-  destination.pending.push({ row, fields: mappedValues(executor, child, values) });
-  destination.received++;
-  return { routed: true } as const;
-}
-
-function dispatchResult(executor: LocalExecutor, index: number, exits: Exit[], row: number, values: ResultRecord['values']) {
-  const stage = executor.branchRun!.stages[index];
-  if (!exits.length) {
-    stage.products++;
+  if (child === undefined) {
+    stage.unmatched = (stage.unmatched ?? 0) + 1;
+    (stage.pendingRoutes ??= []).push({ row, fields: values, reason: 'unmatched' });
     return;
   }
-  const outcome = routeInput(executor, exits, row, values);
-  if (outcome.routed) return;
-  (stage.pendingRoutes ??= []).push({ row, fields: values, blockedChild: outcome.blockedChild });
-  if (outcome.blockedChild === undefined) {
-    stage.unmatched = (stage.unmatched ?? 0) + 1;
-    const samples = stage.unmatchedSamples ??= [];
-    const field = exits[0].rule?.field ?? '';
-    if (samples.length < 3) samples.push({ row, field, value: values[field] ?? null });
+  const destination = run.stages[child];
+  if (destination.paused || destination.targetReached || destination.complete) {
+    (stage.pendingRoutes ??= []).push({ row, fields: values, blockedChild: child, reason: 'branch-inactive' });
+    return;
   }
-}
-
-export function retryPendingRoute(workspace: LocalWorkspace, id: string, from: string, row: number, cleanedValue?: string) {
-  const next = cloneWorkspace(workspace);
-  const executor = next.executors.find(item => item.id === id);
-  if (!executor || executor.runtime?.state !== 'running' || !executor.branchRun || executor.branchRun.stopping) {
-    throw new Error('请在执行器运行时重新分流');
-  }
-  const index = executor.flows.findIndex(flow => flow.id === from);
-  const pending = executor.branchRun.stages[index]?.pendingRoutes;
-  const recordIndex = pending?.findIndex(record => record.row === row) ?? -1;
-  if (!pending || recordIndex < 0) throw new Error('该记录已不在未处理列表中');
-  const record = pending[recordIndex];
-  const exits = branchExits(executor, workflowTopology(executor).children)[index];
-  const rule = exits.find(exit => exit.rule)?.rule;
-  const values = { ...record.fields };
-  if (rule && cleanedValue !== undefined) values[rule.field] = cleanedValue;
-  const outcome = routeInput(executor, exits, row, values);
-  if (outcome.routed) pending.splice(recordIndex, 1);
-  else {
-    record.fields = values;
-    record.blockedChild = outcome.blockedChild;
-  }
-  return { workspace: next, routed: outcome.routed };
+  destination.pending.push({ row, fields: mappedValues(executor, child, values) });
+  destination.received++;
 }
 
 function observeSpeed(executor: LocalExecutor, index: number, handled: number, elapsed: number, at: number) {
@@ -343,10 +330,11 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
 
   // Whole batches accept a downstream phase after the upstream batch completes.
   const allTargetsReached = terminals.every(index => run.stages[index].targetReached);
+  const rootIntakeFinished = run.admitted >= rootCount || quotasExhausted(run, exits[root]);
   for (const [index, stage] of run.stages.entries()) {
     if (allTargetsReached || stage.paused || stage.targetReached || stage.complete || stage.dispatched.length) continue;
     const parent = parents[index];
-    const upstreamComplete = parent === undefined ? run.admitted >= rootCount : run.stages[parent].complete;
+    const upstreamComplete = parent === undefined ? rootIntakeFinished : run.stages[parent].complete;
     if (stage.pending.length && (stream || upstreamComplete)) {
       stage.dispatched = stage.pending.splice(0, size);
     } else if (parent === undefined && !upstreamComplete) {
@@ -355,8 +343,7 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
       const cap = stream ? executor.streamPolicy?.inputLimit ?? rootCount : rootCount;
       const count = Math.min(size, Math.min(rootCount, cap) - run.admitted);
       for (let n = 0; n < count; n++) stage.dispatched.push({ row: ++run.admitted });
-    } else if (!stage.pending.length && upstreamComplete &&
-      (parent === undefined || !run.stages[parent].pendingRoutes?.some(route => route.blockedChild === undefined || route.blockedChild === index))) {
+    } else if (!stage.pending.length && upstreamComplete) {
       stage.complete = true;
       if (parent !== undefined) batches[index].total = stage.received;
     }
@@ -371,10 +358,10 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
   } else if (run.stages.every(stage => (stage.complete || stage.targetReached) && !stage.dispatched.length)) {
     runtime.state = 'completed';
     runtime.reason = '本轮处理结束，已确认的可交付成品已保留';
-  } else if (run.admitted >= rootCount &&
+  } else if (rootIntakeFinished &&
     run.stages.some(stage => stage.pendingRoutes?.length) &&
     run.stages.every(stage => stage.paused || stage.targetReached || (!stage.pending.length && !stage.dispatched.length))) {
-    runtime.reason = '仍有分流未处理记录，可在上游批次底部下载 CSV';
+    runtime.reason = '仍有分流未处理记录，可在对应的分支中继查看';
   } else {
     runtime.reason = undefined;
   }

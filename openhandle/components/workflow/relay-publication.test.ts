@@ -87,4 +87,16 @@ describe("branch routing", () => {
     graph.edges = graph.edges.map(link => ["table", "document"].includes(link.target) ? { ...link, target: merged.id } : link);
     expect(() => relayPublication(graph, outputs)).toThrow("合并");
   });
+  it("publishes allocation rules without reading a field and passes records to independent terminal batches", () => {
+    const { graph, relay } = example();
+    delete relay.data.mappings[routeRelayInput];
+    for (const mode of ["round-robin", "quota"] as const) {
+      relay.data.relayPorts = [2, 1, 1].map((quota, index) => ({ id: String(index), mode, value: mode === "quota" ? String(quota) : "" }));
+      const plan = relayPublication(graph, outputs);
+      expect(plan.slice(1).map(part => part.relay?.mode)).toEqual([mode, mode, mode]);
+      expect(plan[1].relay).toMatchObject({ field: "", sourceNodeId: "start" });
+      expect(plan[1].fieldMappings).toEqual({ file_name: "file_name" });
+    }
+  });
+
 });

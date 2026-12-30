@@ -61,6 +61,7 @@ import { candidates, flowSource, understandingIds } from "./capability-catalog";
 import { canUseCapability, selectCapabilityVersion, type Capability as Candidate, type SearchMode } from "./capability-search";
 import { buildFlowDraft, type DraftOrigin } from "./flow-draft";
 import { CAPABILITY_DRAG_MIME, resolveCapabilityDrop } from "./capability-drag";
+import { allocationMode, exceedsRelayLayers, relayLayerIssue } from "@/app/lib/route-rules";
 import { newRelayPorts, portLabel, portLimit, relayPorts, relaySupportsField, ruleIssue } from "@/app/lib/relay-ports";
 import { relayPublication, type RelayPublication } from "./relay-publication";
 import { RouteRelayInspector } from "./route-relay-inspector";
@@ -233,8 +234,13 @@ function referenceFields(data: PhaseData) {
 function referenceContext(nodes: PhaseNode[], revision: number) {
   return { ...prototypeReferenceScope, revision, nodes: nodes.map((node) => ({ id: node.id, label: node.data.label, icon: nodeGlyphIcon(node.data), fields: referenceFields(node.data) })) };
 }
+function tooManyRelayLayers(nodes: PhaseNode[], edges: PhaseEdge[]) {
+  return exceedsRelayLayers(edges, new Set(nodes.filter(node => node.data.operatorId === routeRelayId).map(node => node.id)));
+}
+
 function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[] {
   const issues: Issue[] = [];
+  if (tooManyRelayLayers(nodes, edges)) issues.push({ nodeId: nodes.find(node => node.data.operatorId === routeRelayId)!.id, message: relayLayerIssue });
   const active = nodes.filter((n) => !n.data.readOnly);
   if (lean) {
     try { publicationSegments({ nodes: active, edges }); }
@@ -323,8 +329,8 @@ function getIssues(nodes: PhaseNode[], edges: PhaseEdge[], lean = false): Issue[
     if (n.data.operatorId === routeRelayId) {
       const binding = n.data.mappings[routeRelayInput];
       const source = upstream.find(node => node.id === binding?.sourceNodeId);
-      if (binding?.sourceType !== "upstream" || !source ||
-          !availableOutputFields(source.id, nodes, edges).some(field => field.key === binding.sourceField && relaySupportsField(field))) {
+      if (!allocationMode(relayPorts(n.data)[0].mode) && (binding?.sourceType !== "upstream" || !source ||
+          !availableOutputFields(source.id, nodes, edges).some(field => field.key === binding.sourceField && relaySupportsField(field)))) {
         issues.push({ nodeId: n.id, field: routeRelayInput, message: "请选择有效的上游数字或文本字段" });
       }
       const outgoing = edges.filter(edge => edge.source === n.id);
@@ -775,7 +781,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       const ports = relayPorts(data);
       const source = relaySources(selectedId, nodes, edges).find(item => item.nodeId === data.mappings[routeRelayInput]?.sourceNodeId && item.field === data.mappings[routeRelayInput]?.sourceField);
       const problem = ruleIssue(ports, source?.type);
-      if (!source || problem) { setNotice(problem ?? "请选择有效的上游字段"); return; }
+      if ((!allocationMode(ports[0].mode) && !source) || problem) { setNotice(problem ?? "请选择有效的上游字段"); return; }
       nextEdges = edges.filter(edge => edge.source !== selectedId || ports.some(port => port.id === edge.sourceHandle));
       setEdges(nextEdges);
     }
@@ -885,6 +891,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       nextNodes.push(end);
       nextEdges.push(makeEdge(target.id, end.id));
     }
+    if (tooManyRelayLayers(nextNodes, nextEdges)) { setNotice(relayLayerIssue); return; }
     closeLibrary();
     setPendingBranch({ nodes: nextNodes, edges: nextEdges, relay });
   };
@@ -916,7 +923,6 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     const node: PhaseNode = c.flow ? { id, type: "phase2", position: pos, data: { operatorId: c.id, label: c.name, kind: "flow", flowId: c.id, flowVersion: c.flow.version, source: c.source, config: {}, mappings: {}, validationCount: 0 } } : makeNode(c.operatorId ?? c.id, id, pos.x, pos.y, { ...(c.purpose ? { purpose: c.purpose, label: c.name } : {}) });
     if (sourceNode && addBranch) { planBranch(sourceNode, node); return; }
     if (currentEdge && node.data.kind === "result") { setNotice("结束节点只能放在线路末尾"); return; }
-    capture();
     // Insertion changes explicit edges; it never silently guesses field mappings.
     const nextNodes = [...nodes.map((n) => !dropPosition && targetNode && n.position.x >= targetNode.position.x && !n.parentId ? { ...n, position: { ...n.position, x: n.position.x + 210 } } : n), node];
     const isRelay = node.data.operatorId === routeRelayId;
@@ -925,7 +931,9 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       makeEdge(currentEdge.source, id, { sourceHandle: currentEdge.sourceHandle }),
       makeEdge(id, currentEdge.target, { sourceHandle: isRelay ? "0" : undefined, targetHandle: currentEdge.targetHandle }),
     ] : sourceNode ? [...edges, makeEdge(sourceNode.id, id)] : edges;
-    setNodes(nextNodes); setEdges(nextEdges); changed(); setNotice(isRelay ? "分支中继已添加，请选择读取字段，并从 0 和 1 出口接线。" : "节点已添加；请检查输入来源。可撤销添加与接线。");
+    if (tooManyRelayLayers(nextNodes, nextEdges)) { setNotice(relayLayerIssue); return; }
+    capture();
+    setNodes(nextNodes); setEdges(nextEdges); changed(); setNotice(isRelay ? "分支中继已添加，请选择分流方式，并连接各出口。" : "节点已添加；请检查输入来源。可撤销添加与接线。");
     if (!dropPosition || sourceNode) {
       choose(id, nextNodes); closeLibrary();
       window.setTimeout(() => setCenter(pos.x + 80, pos.y + 55, { zoom: Math.min(getZoom(), 1), duration: 220 }), 80);
@@ -981,6 +989,8 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
       planBranch(sourceNode, targetNode);
       return;
     }
+    const edge = makeEdge(connection.source, connection.target, { sourceHandle: connection.sourceHandle, targetHandle: connection.targetHandle });
+    if (tooManyRelayLayers(nodes, [...edges, edge])) { setNotice(relayLayerIssue); return; }
     const exactFields = sourceNode && targetNode ? availableOutputFields(sourceNode.id, nodes, edges) : [];
     let autoMapped = false;
     const nextNodes = sourceNode && targetNode ? nodes.map((node) => {
@@ -998,7 +1008,7 @@ function PrototypeInner({ lean = false }: { lean?: boolean }) {
     }) : nodes;
     capture();
     if (autoMapped) setNodes(nextNodes);
-    setEdges((es) => [...es, makeEdge(connection.source!, connection.target!, { sourceHandle: connection.sourceHandle, targetHandle: connection.targetHandle })]);
+    setEdges((es) => [...es, edge]);
     changed();
     setNotice(autoMapped ? "连线已建立，完全一致的字段已自动绑定" : "连线已建立");
   };

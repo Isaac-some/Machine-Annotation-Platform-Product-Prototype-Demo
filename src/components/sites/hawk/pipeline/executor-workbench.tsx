@@ -19,7 +19,7 @@ import { executorSettings, batchSuccessRate } from '../data/executor-settings';
 import './executor-workbench.css';
 import { retryStreamStage, toggleStreamStage, streamLimitBlocks } from '../data/executor-streaming';
 import { ExecutorStreamPanel, ExecutorCloneButton } from './executor-stream-panel';
-import { branchCostLimit, branchLimitBlocks, toggleBranchStage } from '../data/executor-branch-run';
+import { branchCostLimit, branchLimitBlocks, terminalOutputCid, toggleBranchStage } from '../data/executor-branch-run';
 import { isExecutorTemplateSaved, mappingIssue, relayIssue, withBatchOutputs, removeExecutorTemplate, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowDisplayOrder, workflowLinks, workflowTopology } from '../data/executor-topology';
 import { phase3PublishedGraphs, withPhase3Example } from '../data/phase3-examples';
 import { ExecutorQueue } from './executor-queue';
@@ -89,6 +89,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   );
   const [branchCostOpen, setBranchCostOpen] = useState(query.get('panel') === 'branch-cost');
   const [relaySource, setRelaySource] = useState<string>();
+  const linkedPending = query.get('panel') === 'unprocessed';
   const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
   const [limitCalculatorOpen, setLimitCalculatorOpen] = useState(false);
   const [trialSummary, setTrialSummary] = useState<string>();
@@ -127,6 +128,23 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const branchRun = executor.branchRun;
   const branchStage = branchRun?.stages[viewedIndex];
   const topology = workflowTopology(executor);
+  const outputCids = topology.terminals.flatMap(index => branchRun?.stages[index]?.products && batches[index]
+    ? [terminalOutputCid(executor.id, batches[index].id)] : []);
+  const returnToPmc = (pendingCid?: string) => {
+    if (!executor.pmcBridge) return;
+    const terminals = topology.terminals.map(index => batches[index]).filter(Boolean);
+    window.location.assign(pmcReturnUrl(executor.pmcBridge, {
+      executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready',
+      completed: terminals.reduce((sum, batch) => sum + batch.success, 0),
+      failed: terminals.reduce((sum, batch) => sum + batch.failed, 0),
+      outputCids, pendingCid,
+    }));
+  };
+  const reusePending = (cid: string) => {
+    if (executor.pmcBridge) returnToPmc(cid);
+    else if (executor.projectId !== undefined) router.push(`/hawk/project/detail/${executor.projectId}?tab=executors&pendingCid=${encodeURIComponent(cid)}`);
+    else router.push('/hawk/pipeline?createExecutor=1');
+  };
   const effective = withBatchOutputs(executor, batches);
   const mappingError = branchMode && !runtime?.started ? mappingIssue(effective, true) : undefined;
   const relayError = branchMode && !runtime?.started ? relayIssue(effective) : undefined;
@@ -251,7 +269,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   return <div className="hawk-executor-workbench">
     {holder}{modalHolder}
     <header className="hawk-executor-header"><Space><Button type="text" icon={<ArrowLeftOutlined />} onClick={() => router.push(back)}>{executor.projectId ? '返回项目' : '返回工作流列表'}</Button><h1 className="hawk-executor-page-title">{executor.name}</h1>{executor.phase3Demo && <Tag color="gold">模拟数据</Tag>}{executor.purpose === 'trial' && <Tag color="purple">试跑执行器</Tag>}<Tag color={runtime?.state === 'running' ? 'processing' : runtime?.state === 'completed' ? 'success' : 'default'}>{displayState}</Tag></Space><Space wrap><Button type="text" aria-label="打开演示抽屉" icon={<PlayCircleOutlined />} onClick={() => window.dispatchEvent(new Event('hawk:open-demos'))}>演示</Button>{executor.projectId && <Button onClick={saveTemplate}>{isExecutorTemplateSaved(workspace, id) ? '取消此模板' : '保存为模板'}</Button>}<ExecutorCloneButton executor={executor} /><MessageCenter /><DemoAccountSelect /></Space></header>
-    {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态与末端产量，不会发起真实生产。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => { const terminal = batches.at(-1); window.location.assign(pmcReturnUrl(executor.pmcBridge!, { executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready', completed: terminal?.success ?? 0, failed: terminal?.failed ?? 0 })); }}>回传并返回项目中枢</Button>} />}
+    {executor.pmcBridge && <Alert type="info" showIcon message="项目中枢关联 · 原型模拟" description={`已创建 ${batches.length} 个关联批次；回传当前状态、终点产量和各自输出 CID。`} action={<Button disabled={!runtime || !batches.length || Boolean(storageError)} onClick={() => returnToPmc()}>回传并返回项目中枢</Button>} />}
     {storageError && <Alert type="error" showIcon message={storageError} />}
     <div className="hawk-executor-layout">
       <aside className="hawk-executor-sidebar" aria-label="执行器控制栏">
@@ -291,10 +309,8 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
           batchControl: branchStage && <Button autoInsertSpace={false} disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>
             {branchStage.paused ? '恢复此批次' : '暂停'}
           </Button>,
-          pendingRoutes: branchStage?.pendingRoutes?.length ? {
-            records: branchStage.pendingRoutes,
-            targetName: index => executor.flows[index]?.name ?? '',
-          } : undefined,
+          outputCid: topology.terminals.includes(viewedIndex) && branchStage?.products
+            ? terminalOutputCid(executor.id, viewed.id) : undefined,
           waiting: Boolean(viewed.inputFromBatchId && !viewed.inputResource),
           inputEditable: viewedIndex === topology.root && !runtime?.started,
           runtimeDetails: branchMode ? <div className="hawk-branch-runtime">
@@ -321,8 +337,10 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
     {branchCostOpen && <ExecutorBranchCost executor={executor} batches={batches}
       onClose={() => setBranchCostOpen(false)}
       onEstimate={() => { setBranchCostOpen(false); setLimitCalculatorOpen(true); }} />}
-    {relaySource && <ExecutorRelay from={relaySource} executor={executor} flows={effective.flows} links={workflowLinks(executor)}
-      onClose={() => setRelaySource(undefined)} />}
+    {(relaySource || linkedPending && topology.root >= 0 && topology.children[topology.root].length > 1) && <ExecutorRelay
+      from={relaySource ?? executor.flows[topology.root].id} executor={executor} flows={effective.flows}
+      links={workflowLinks(executor)} batches={batches} initialPending={linkedPending} onReuse={reusePending}
+      onClose={() => { setRelaySource(undefined); dismissLinkedPanel('unprocessed'); }} />}
     {/* If the run finishes mid-edit, show the saved limits in place of the unsaved draft. */}
     {settingsSection && <ExecutorConfiguration key={isExecutionFinished(executor) ? 'history' : 'current'} executor={executor} initialSection={settingsSection} summary={trialSummary}
       onCancel={closeSettings} onSave={async (values, branch) => {

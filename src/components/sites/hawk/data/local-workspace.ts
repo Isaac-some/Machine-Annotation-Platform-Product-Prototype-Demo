@@ -24,7 +24,7 @@ export interface LocalExecutor {
   referenceUnitCost?: number;
   batchCostLimit?: number;
   speedHistory?: Record<string, number[]>;
-  phase3Demo?: 'input' | 'branch' | 'pause' | 'total' | 'batch' | 'speed' | 'no-history' | 'unmatched';
+  phase3Demo?: 'input' | 'branch' | 'pause' | 'total' | 'batch' | 'speed' | 'no-history' | 'unmatched' | 'quota' | 'round-robin';
   limitChanges?: { at: number; actor: string; previous: string; next: string }[];
   pmcBridge?: import('./pmc-bridge').PmcBridge;
   runMode?: 'batch' | 'stream';

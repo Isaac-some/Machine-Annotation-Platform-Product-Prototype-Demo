@@ -1,6 +1,6 @@
 import { routeRelayId, routeRelayInput, type OperatorField } from "@/app/lib/workflow";
 import { relayPorts, ruleIssue } from "@/app/lib/relay-ports";
-import type { RelayRule } from "@/app/lib/route-rules";
+import { allocationMode, exceedsRelayLayers, relayLayerIssue, type RelayRule } from "@/app/lib/route-rules";
 import { configuredFields } from "./field-rows";
 import { extractSegment, isSplitOperator, orderedGraphNodes, workflowFieldContract, type LocalGraph } from "./local-publish-model";
 
@@ -27,6 +27,9 @@ function slot(parentIndex?: number, relay?: RelayRule): Slot {
 // by outlet (never by layout/depth), preserving the declared order of the rules.
 export function relayPublication(graph: LocalGraph, outputsOf: ReadOutputs) {
   const ordered = orderedGraphNodes(graph).filter(node => !node.data.readOnly);
+  if (exceedsRelayLayers(graph.edges, new Set(ordered.filter(node => node.data.operatorId === routeRelayId).map(node => node.id)))) {
+    throw new Error(relayLayerIssue);
+  }
   const parts = [slot()];
   const owners = new Map<string, number>();
   const destinations = new Map<string, number>();
@@ -52,12 +55,13 @@ export function relayPublication(graph: LocalGraph, outputsOf: ReadOutputs) {
     if (node.data.operatorId === routeRelayId) {
       if (partBoundaries.has(index)) throw new Error("同一工作流只能设置一个分流点，请检查并列的中继节点");
       partBoundaries.add(index);
-      const source = node.data.mappings[routeRelayInput];
-      const producer = nodes.get(source?.sourceNodeId ?? "");
-      const field = producer && outputsOf(producer).find(item => item.key === source.sourceField);
-      if (!producer || !field || source.sourceType !== "upstream") throw new Error("分支中继的读取字段已失效，请重新配置");
       const ports = relayPorts(node.data);
-      const issue = ruleIssue(ports, field.type);
+      const allocation = allocationMode(ports[0].mode);
+      const source = node.data.mappings[routeRelayInput];
+      const producer = nodes.get((allocation ? incoming[0]?.source : source?.sourceNodeId) ?? "");
+      const field = !allocation && producer ? outputsOf(producer).find(item => item.key === source?.sourceField) : undefined;
+      if (!producer || (!allocation && (!field || source?.sourceType !== "upstream"))) throw new Error("分支中继的读取字段已失效，请重新配置");
+      const issue = ruleIssue(ports, field?.type);
       if (issue) throw new Error(issue);
       if (incoming.length !== 1 || outgoing.length !== ports.length) throw new Error("请为分支中继连接一个上游，并连接所有分支出口");
       if (!part.labels.length) part.labels.push(index === 0 ? "输入分流" : "继续分流");
@@ -67,7 +71,7 @@ export function relayPublication(graph: LocalGraph, outputsOf: ReadOutputs) {
         destinations.set(edge.id, parts.length);
         parts.push(slot(index, {
           id: node.id, sourceNodeId: producer.id, sourceLabel: producer.data.label,
-          field: field.key, mode: port.mode, value: port.value.trim(),
+          field: field?.key ?? "", mode: port.mode, value: port.value.trim(),
         }));
       }
     } else if (node !== start) {
@@ -110,6 +114,7 @@ export function relayPublication(graph: LocalGraph, outputsOf: ReadOutputs) {
     if (index === undefined) continue;
     const part = parts[index];
     for (const [key, source] of Object.entries(node.data.mappings)) {
+      if (node.data.operatorId === routeRelayId && allocationMode(relayPorts(node.data)[0].mode)) continue;
       if (source.sourceType !== "upstream") continue;
       const producer = nodes.get(source.sourceNodeId ?? "");
       const field = producer && outputsOf(producer).find(item => item.key === source.sourceField);
@@ -130,9 +135,14 @@ export function relayPublication(graph: LocalGraph, outputsOf: ReadOutputs) {
     // End-only destinations represent distinct delivery batches. Retain their
     // incoming value instead of inventing a processing operator.
     if (!nodeIds.length && relay) {
-      const source = parts[parentIndex!].outputs.get(relay.field)!;
-      receive(part, source, source.key);
-      part.outputs.set(source.key, source);
+      const upstream = parts[parentIndex!];
+      const producer = nodes.get(relay.sourceNodeId);
+      const fields = relay.field ? [upstream.outputs.get(relay.field)!] : producer ? outputsOf(producer) : [];
+      for (const field of fields) {
+        if (producer) expose(parentIndex!, producer, field);
+        receive(part, field, field.key);
+        part.outputs.set(field.key, field);
+      }
     }
     const subgraph: LocalGraph = nodeIds.length ? extractSegment(graph, nodeIds) : {
       revision: 1,

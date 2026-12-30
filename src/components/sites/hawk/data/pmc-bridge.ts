@@ -14,7 +14,7 @@ export function readPmcBridge(query: Pick<URLSearchParams, 'get'>): PmcBridge | 
   if ([projectId, nodeId, requestId].some(value => value.length > 200)) return;
   return { projectId, nodeId, requestId, returnUrl };
 }
-export function pmcReturnUrl(bridge: PmcBridge, result: { executorId?: string; batchIds?: number[]; status: string; completed?: number; failed?: number }): string {
+export function pmcReturnUrl(bridge: PmcBridge, result: { executorId?: string; batchIds?: number[]; status: string; completed?: number; failed?: number; outputCids?: string[]; pendingCid?: string }): string {
   const url = allowedPmcReturn(bridge.returnUrl);
   if (!url) throw new Error('项目中枢返回地址无效，请从编排重新发起');
   const [route, search = ''] = url.hash.slice(1).split('?');
@@ -23,6 +23,8 @@ export function pmcReturnUrl(bridge: PmcBridge, result: { executorId?: string; b
   query.set('executorId', result.executorId ?? ''); query.set('batchIds', (result.batchIds ?? []).join(',')); query.set('status', result.status);
   if (result.completed !== undefined) query.set('completed', String(result.completed));
   if (result.failed !== undefined) query.set('failed', String(result.failed));
+  if (result.outputCids?.length) query.set('outputCids', JSON.stringify(result.outputCids));
+  if (result.pendingCid) query.set('pendingCid', result.pendingCid);
   url.hash = `${route || '/projects'}?${query}`;
   return url.href;
 }

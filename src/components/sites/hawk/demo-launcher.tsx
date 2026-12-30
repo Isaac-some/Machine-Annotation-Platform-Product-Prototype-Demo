@@ -71,6 +71,8 @@ export function DemoLauncher() {
           ['分支目标与批次进度', '/hawk/pipeline/executor/?example=phase3&id=phase3-branch'],
           ['手动编排 · 文件后缀分流', '/hawk/pipeline/editor/?draft=phase3-files'],
           ['手动编排 · 数字分流', '/hawk/pipeline/editor/?draft=phase3-relay'],
+          ['按数量分配 · 未处理', '/hawk/pipeline/executor/?example=phase3&id=phase3-quota&panel=unprocessed'],
+          ['均分 · 批次进度', '/hawk/pipeline/executor/?example=phase3&id=phase3-round-robin'],
         ].map(([name, url]) => <Button block key={url} onClick={() => { setOpen(false); router.push(url); }}>{name}</Button>)}
       </div>
       <h3 style={{ marginTop: 26 }}>Diagnoser · 三种独立场景</h3>

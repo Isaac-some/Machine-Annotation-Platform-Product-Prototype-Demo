@@ -112,7 +112,7 @@ export function configureExecutor(workspace: LocalWorkspace, id: string, input: 
     if (input.inputRowKeys && (!input.resource.startsWith('local://') || input.inputRowKeys.length !== input.count || input.inputRowKeys.some(key => !key.trim()))) {
       throw new Error('请检查主键和生成的 CSV 行数');
     }
-    executor.inputRowKeys = input.inputRowKeys?.slice();
+    executor.inputRowKeys = input.inputRowKeys?.slice() ?? (input.resource === original.input && input.count === original.inputCount ? original.inputRowKeys?.slice() : undefined);
     executor.cidSourceKind = /^cid:\/\//i.test(input.resource) ? input.cidSourceKind : undefined;
     executor.resourceType = input.resourceType;
     executorBatches(next, executor)[workflowTopology(executor).root].material = MATERIALS[input.resourceType];

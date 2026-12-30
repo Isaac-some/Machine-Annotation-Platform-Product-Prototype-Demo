@@ -10,6 +10,7 @@ import { CREATED_AT_OPTIONS } from "../data/mock-projects";
 import { BATCH_STATUS_COLOR, WORKFLOW_OPTIONS, type BatchRow } from "../data/mock-batches";
 import { ExecutorComposer } from "../pipeline/executor-composer";
 import { publishedFlows, readWorkspace, saveExecutor, useWorkspace, writeWorkspace, matchesCreatedAt } from "../data/local-workspace";
+import { relayPendingCid } from '../data/executor-branch-run';
 import { recommendedExecutorTemplates } from '../data/executor-topology';
 import { BatchCreateDialog, CostDialog, ProjectEditDialog, ResourceDialogs } from "./project-dialogs";
 import { ProjectOtherBatches } from './project-other-batches';
@@ -58,9 +59,16 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
   }, [projectId, permitted, showDownloadExample]);
   const bridge = readPmcBridge(query);
   const bridgeRequest = bridge?.requestId;
+  const requestedCid = query.get('pendingCid');
+  const pendingSource = requestedCid ? workspace.batches.find(batch => batch.projectId === projectId && relayPendingCid(batch.id) === requestedCid) : undefined;
+  const sourceExecutor = pendingSource && workspace.executors.find(executor => executor.id === pendingSource.executorId);
+  const pendingStage = sourceExecutor?.branchRun?.stages[sourceExecutor.runtime?.batchIds.indexOf(pendingSource!.id) ?? -1];
+  const pendingRecords = pendingStage?.pendingRoutes ?? [];
+  const pendingCount = pendingRecords.length;
+  const pendingCid = pendingCount ? requestedCid : null;
   const activeTab = ['executors', 'others'].includes(query.get('tab') ?? '') ? query.get('tab')! : 'batches';
   const [editOpen, setEditOpen] = useState(false); const [executorOpen, setExecutorOpen] = useState(false);
-  useEffect(() => { if (bridgeRequest) queueMicrotask(() => setExecutorOpen(true)); }, [bridgeRequest]);
+  useEffect(() => { if (bridgeRequest || pendingCid) queueMicrotask(() => setExecutorOpen(true)); }, [bridgeRequest, pendingCid]);
   const [keyword, setKeyword] = useState(panel === 'single-download' ? String(DOWNLOAD_BATCH_IDS[0]) : ""); const [createdAt, setCreatedAt] = useState("所有时间"); const [workflow, setWorkflow] = useState<string>();
   const [statusFilter, setStatusFilter] = useState<BatchRow["status"]>();
   const [selectingBatches, setSelectingBatches] = useState(panel === 'batch-download');
@@ -129,7 +137,7 @@ function ProjectDetailContent({ projectId, panel }: { projectId: number; panel: 
     </Card>
     {downloadOpen && downloadRows.length > 0 && <BatchDownloadDrawer rows={downloadRows} onClose={() => setDownloadOpen(false)} />}
     <ProjectEditDialog project={project} open={editOpen} onClose={() => setEditOpen(false)} />
-    <ExecutorComposer templates={workspace.executorTemplates?.filter(template => template.projectId === projectId)} recommendedTemplates={executorOpen ? recommendedExecutorTemplates(publishedFlows()) : []} open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
+    <ExecutorComposer templates={workspace.executorTemplates?.filter(template => template.projectId === projectId)} recommendedTemplates={executorOpen ? recommendedExecutorTemplates(publishedFlows()) : []} open={executorOpen} flows={executorOpen ? publishedFlows() : []} onCancel={() => setExecutorOpen(false)} onCreated={executor => { saveExecutor({ ...executor, projectId, pmcBridge: bridge, ...(pendingCid ? { input: pendingCid, inputCount: pendingCount, inputRowKeys: pendingRecords.map(record => String(record.fields.source_rowkey ?? record.row)), cidSourceKind: "selection" } : {}) }); router.push("/hawk/pipeline/executor?id=" + encodeURIComponent(executor.id)); }} />
     <BatchCreateDialog key={cloneSource?.id ?? "create"} demo={panel === 'create'} existingFlowDemo={panel === 'existing-batch'} open={batchOpen} projectId={projectId} source={cloneSource} onClose={() => setBatchOpen(false)} onCreated={() => { setPage(1); router.replace(`/hawk/project/detail/${projectId}?tab=batches`, { scroll: false }); }} />
     <CostDialog project={project} batch={costBatch} open={costOpen} onClose={() => setCostOpen(false)} />
     <ResourceDialogs projectId={projectId} open={resourceOpen} historyOpen={historyOpen} onClose={() => setResourceOpen(false)} onHistoryClose={() => setHistoryOpen(false)} />

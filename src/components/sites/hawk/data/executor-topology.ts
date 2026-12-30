@@ -1,6 +1,6 @@
 import type { LocalExecutor, LocalWorkspace } from './local-workspace';
 import type { PipelineDraft } from './mock-pipelines';
-import { isRelayType, type RelayRule } from '../../../../../openhandle/app/lib/route-rules';
+import { allocationMode, exceedsRelayLayers, isRelayType, relayLayerIssue, type RelayRule } from '../../../../../openhandle/app/lib/route-rules';
 import { portLimit, ruleIssue } from '../../../../../openhandle/app/lib/relay-ports';
 
 export type { RelayRule };
@@ -38,6 +38,8 @@ export function topologyIssue(flows: PipelineDraft[], links: WorkflowLink[]): st
     }
   }
   if (parents.size !== ids.size - 1) return '请将所有工作流连到同一条执行链路';
+  if (exceedsRelayLayers(links.map(link => ({ source: link.from, target: link.to })),
+    new Set([...counts].filter(([, count]) => count > 1).map(([id]) => id)))) return relayLayerIssue;
 }
 
 /** A fork can be saved before configuration, but every exit needs a rule before start. */
@@ -62,10 +64,9 @@ export function relayIssue(executor: Pick<LocalExecutor, 'flows' | 'links' | 'so
       return `${label}的分支中继来源已失效，请重新选择上游节点`;
     }
     const field = source.outputDefinitions?.find(item => item.name === rule.field);
-    if (!rule.field?.trim() || !source.outputs.includes(rule.field) || (field && !isRelayType(field.type))) {
+    if (!allocationMode(rule.mode) && (!rule.field?.trim() || !source.outputs.includes(rule.field) || (field && !isRelayType(field.type)))) {
       return `${label}的分支中继需读取有效的上游数字或文本字段`;
     }
-    if (rule.mode !== 'equals' && rule.mode !== 'suffix') return `请选择${label}的分支判断方式`;
     if (rules.some(item => item.id !== rule.id || item.sourceNodeId !== rule.sourceNodeId ||
       item.field !== rule.field || item.mode !== rule.mode)) {
       return `${label}的同组分支须使用同一中继、来源字段和判断方式`;

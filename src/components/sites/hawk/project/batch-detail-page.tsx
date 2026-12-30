@@ -22,7 +22,6 @@ import { MAAS_EXAMPLE, MAAS_KEY_LIMIT_ISSUE, MAAS_PRICE_LABEL, MAAS_PROJECT_BATC
 import { saveBatchFile } from '../data/batch-artifacts';
 import { serializeCsv } from '../data/delivery';
 import { MaasStreamCost } from './maas-stream-cost';
-import type { PendingRoute } from '../data/executor-branch-run';
 
 const FIELD_OPTIONS = ["dir", "tos_path", "ext", "rowkey"];
 const DEFAULT_CONFIG: BatchSystemConfig = {
@@ -183,7 +182,7 @@ export interface BatchExecutionContext {
   inputEditable: boolean;
   runtimeDetails?: ReactNode;
   batchControl?: ReactNode;
-  pendingRoutes?: { records: PendingRoute[]; targetName: (index: number) => string };
+  outputCid?: string;
 }
 
 /** Shared by the project batch route and the executor workbench. */
@@ -224,7 +223,6 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       (!query.has('batchId') || Number(query.get('batchId')) === batch.id))
   );
   const [failureRecordsOpen, setFailureRecordsOpen] = useState(false);
-  const [pendingPreviewOpen, setPendingPreviewOpen] = useState(query.get('panel') === 'unprocessed');
   const [configForm] = Form.useForm<BatchSystemConfig>();
   const [costTarget, setCostTarget] = useState<"batch" | number>("batch");
   const initialCostOpen = query.get('panel') === 'cost' && Boolean(maasDemo || execution?.maasTimeQuery);
@@ -342,23 +340,6 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     { label: '失败', count: batch.failed, file: failureFile },
     { label: '被过滤', count: batch.filtered, file: batch.demoArtifactFiles?.filtered },
   ];
-  const pendingRoutes = execution?.pendingRoutes;
-  const pendingCount = pendingRoutes?.records.length ?? 0;
-  const pendingCid = `CID://demo/batch-${batchId}/routing-unprocessed`;
-  const pendingFilename = `batch-${batchId}-routing-unprocessed.csv`;
-  const pendingFields = [...new Set(pendingRoutes?.records.flatMap(record => Object.keys(record.fields)))]
-    .filter(field => field !== 'source_rowkey');
-  const pendingColumns = ['rowkey', '分流原因', '目标批次', ...pendingFields];
-  const pendingRows = pendingRoutes?.records.map(record => [
-    record.fields.source_rowkey ?? record.row,
-    record.blockedChild === undefined ? '未命中' : '分支失效',
-    record.blockedChild === undefined ? '' : pendingRoutes.targetName(record.blockedChild),
-    ...pendingFields.map(field => record.fields[field] ?? ''),
-  ]) ?? [];
-  const downloadPending = () => {
-    if (!pendingRows.length) return;
-    saveBatchFile(pendingFilename, new Blob([serializeCsv([pendingColumns, ...pendingRows])], { type: 'text/csv;charset=utf-8' }));
-  };
   const exportSnapshot = () => {
     const snapshot = {
       localPrototype: true,
@@ -537,6 +518,9 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         {batch.deliveryResource && <>
           <Button aria-label="复制交付资源" type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(batch.deliveryResource!)} />
         </>}
+        {execution?.outputCid && <Tooltip title={execution.outputCid}>
+          <Button type="link" size="small" onClick={() => copy(execution.outputCid!)}>复制输出 CID</Button>
+        </Tooltip>}
         {downloadDeliveryFile && <Button aria-label="下载交付文件" type="link" size="small" icon={<DownloadOutlined />} onClick={downloadDeliveryFile}>下载</Button>}
       </div>
       <section className="hawk-batch-failure-files">
@@ -551,31 +535,11 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
               saveBatchFile(file.name, new Blob([file.text], { type: 'text/csv;charset=utf-8' }))}>下载</Button>}
           </div>)}
           <div>
-            <span>未处理</span><Typography.Text>{pendingCount ? `${n(pendingCount)} 条` : unprocessed === undefined ? '数量待确认' : `${n(unprocessed)} 条`}</Typography.Text>
-            {!!pendingCount && <>
-              <Button type="link" onClick={() => { setFailureRecordsOpen(false); setPendingPreviewOpen(true); }}>在线预览</Button>
-              <Button type="link" onClick={downloadPending}>下载 CSV</Button>
-            </>}
+            <span>未处理</span><Typography.Text>{unprocessed === undefined ? '数量待确认' : `${n(unprocessed)} 条`}</Typography.Text>
           </div>
         </div>}
       </section>
     </div>
-    {pendingPreviewOpen && !!pendingCount && <Modal open title="未处理 · 分流记录" width={940}
-      onCancel={() => { setPendingPreviewOpen(false); dismissLinkedPanel('unprocessed'); }} footer={<Space wrap>
-        <Button type="primary" onClick={downloadPending} disabled={!pendingCount}>下载 CSV</Button>
-      </Space>}>
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Typography.Text>批次 {batchId} · {n(pendingCount)} 条分流未处理</Typography.Text>
-        <Space wrap>
-          <Typography.Text code>{pendingCid}</Typography.Text>
-          <Button size="small" onClick={() => copy(pendingCid)}>复制 CID</Button>
-        </Space>
-        <Typography.Text type="secondary">这些记录已在上游处理成功，等待分流，不计入失败或下游成品。</Typography.Text>
-        <Table size="small" scroll={{ x: 'max-content' }} pagination={{ pageSize: 10, hideOnSinglePage: true }}
-          columns={pendingColumns.map((title, index) => ({ title, render: (_: unknown, record: { cells: (string | number)[] }) => record.cells[index] === '' ? '—' : record.cells[index] }))}
-          dataSource={pendingRows.map((cells, index) => ({ key: pendingRoutes!.records[index].row, cells }))} />
-      </Space>
-    </Modal>}
     {!maasDemo && !deliveryDemo && linkedExportRecord && <DeliveryControls batchId={batchId} showActions={false} />}
     {!maasDemo && <BatchDeliveryStatus batchId={batch.id} />}
     {throughputOpen && <NodeThroughputDrawer

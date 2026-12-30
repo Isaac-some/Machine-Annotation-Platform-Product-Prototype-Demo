@@ -8,7 +8,7 @@ const load = createRequire(import.meta.url);
 load.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename);
 const { withPhase3Example } = load('../src/components/sites/hawk/data/phase3-examples.ts');
 const { canExecutorAction, changeExecutorState, cloneExecutor, initializeExecutor, setExecutorInput } = load('../src/components/sites/hawk/data/executor-runtime.ts');
-const { applyBranchAction, retryPendingRoute, tickBranchRun } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
+const { applyBranchAction, tickBranchRun } = load('../src/components/sites/hawk/data/executor-branch-run.ts');
 const { relayIssue, saveExecutorTemplate, mappingOptions, incompatibleInput, withBatchOutputs, workflowDisplayOrder, workflowTopology } = load('../src/components/sites/hawk/data/executor-topology.ts');
 
 const example = (id = 'phase3-branch') => withPhase3Example({ groups: [], batches: [], executors: [], projects: [] }, id);
@@ -92,20 +92,10 @@ test('file suffixes assign records once and retain unmatched records for cleanup
   assert.deepEqual(rowNumbers(csv), [1, 5]);
   assert.deepEqual(rowNumbers(pdf), [2, 6]);
   assert.equal(root.unmatched, 4);
-  assert.deepEqual(root.unmatchedSamples, [3, 4, 7].map(row => ({ row, field: 'file_name', value: source.results[row - 1].values.file_name })));
+  assert.ok(root.pendingRoutes.every(record => record.reason === 'unmatched' && record.fields.file_name));
   assert.equal(left.received + right.received + root.unmatched, source.success);
   assert.deepEqual(root.pendingRoutes.map(record => record.row), [3, 4, 7, 8]);
-  assert.equal(executor(result).runtime.state, 'running');
-  let cleaned = result;
-  for (const row of root.pendingRoutes.map(record => record.row)) {
-    const retry = retryPendingRoute(cleaned, executor(cleaned).id, executor(cleaned).flows[0].id, row, 'cleaned.pdf');
-    assert.equal(retry.routed, true);
-    cleaned = retry.workspace;
-  }
-  const finished = advance(cleaned);
-  assert.deepEqual(rowNumbers(finished.batches[2]), [2, 6, 3, 4, 7, 8]);
-  assert.equal(executor(finished).branchRun.stages[0].pendingRoutes.length, 0);
-  assert.equal(executor(finished).runtime.state, 'completed');
+  assert.equal(executor(result).runtime.state, 'completed');
 });
 
 test('a second relay reads the field mapped from its own parent, independent of display order', () => {
@@ -151,13 +141,13 @@ test('empty and missing values stay unprocessed while matched records continue',
   const result = advance(workspace);
   const [root, left, right] = executor(result).branchRun.stages;
   assert.equal(root.unmatched, 7);
-  assert.deepEqual(root.unmatchedSamples.map(sample => sample.value), ['', null, null]);
+  assert.equal(root.pendingRoutes[0].fields.route_code, '');
   assert.equal(left.received, 0);
   assert.equal(right.received, 1);
   assert.deepEqual(rowNumbers(result.batches[2]), [2]);
   assert.deepEqual(root.pendingRoutes.map(record => record.row), [1, 3, 4, 5, 6, 7, 8]);
   assert.equal(result.batches[0].status, '已完成');
-  assert.equal(executor(result).runtime.state, 'running');
+  assert.equal(executor(result).runtime.state, 'completed');
 });
 
 test('existing in-progress demonstrations keep old routing, while unstarted copies require rules', () => {
@@ -278,4 +268,37 @@ test('nested branches stay together in both views without re-indexing runtime da
   [links[0], links[1]] = [links[1], links[0]];
   assert.equal(order(), 'ACFGBDE');
   assert.equal(flows.map(f => f.id).join(''), 'ABCDEFG');
+});
+
+test('round-robin and quotas preserve arrival order, stop new intake and retain excess without Else', () => {
+  const balanced = example('phase3-round-robin');
+  assert.deepEqual(rowNumbers(balanced.batches[1]), [1, 3]);
+  assert.deepEqual(rowNumbers(balanced.batches[2]), [2, 4]);
+  const limited = example('phase3-quota');
+  assert.deepEqual(rowNumbers(limited.batches[1]), [1, 3]);
+  assert.deepEqual(rowNumbers(limited.batches[2]), [2]);
+  assert.equal(executor(limited).runtime.state, 'completed');
+  const root = executor(limited).branchRun.stages[0];
+  assert.deepEqual(root.pendingRoutes.map(row => [row.row, row.reason]), [[4, 'quota-exhausted']]);
+  assert.equal(root.unmatched, 0);
+  const long = setExecutorInput(example(), 'phase3-branch', 'CID://demo/relay', 30);
+  executor(long).links.forEach(({ relay }, index) => Object.assign(relay, { mode: 'quota', field: '', value: String(2 - index) }));
+  const stopped = advance(start(long));
+  assert.equal(executor(stopped).branchRun.admitted, 4);
+  assert.equal(executor(stopped).runtime.state, 'completed');
+});
+
+test('field operators work for their types and an empty field goes to Else even on not-contains', () => {
+  const { matchesRoute, exceedsRelayLayers } = load('../openhandle/app/lib/route-rules.ts');
+  assert.ok(matchesRoute({ mode: 'greater', value: '2' }, 10));
+  assert.ok(matchesRoute({ mode: 'less', value: '2' }, 1));
+  assert.ok(matchesRoute({ mode: 'contains', value: 'P' }, 'PDF'));
+  assert.ok(matchesRoute({ mode: 'not-contains', value: 'x' }, 'PDF'));
+  assert.ok(!matchesRoute({ mode: 'not-contains', value: 'x' }, ''));
+  const edges = ['r1:s1','s1:r2','r2:s2','s2:r3','r3:s3','s3:r4','r4:end'].map(item => {
+    const [source, target] = item.split(':');
+    return { source, target };
+  });
+  assert.ok(!exceedsRelayLayers(edges, new Set(['r1', 'r2', 'r3'])));
+  assert.ok(exceedsRelayLayers(edges, new Set(['r1', 'r2', 'r3', 'r4'])));
 });
