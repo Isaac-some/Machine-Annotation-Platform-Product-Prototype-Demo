@@ -4,7 +4,7 @@ import { demoStorage } from '../../../../lib/demo-storage';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from "next/navigation";
 import { dismissLinkedPanel, useRouter } from "@/lib/demo-navigation";
-import { Alert, Button, Empty, message, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Empty, message, Modal, Space, Table, Tabs, Tag, Typography } from 'antd';
 import { ArrowLeftOutlined, BranchesOutlined, PauseOutlined, PlayCircleOutlined, SettingOutlined } from '@ant-design/icons';
 import { readWorkspace, useWorkspace, writeWorkspace, WORKSPACE_RESUME_EVENT, type LocalExecutor } from '../data/local-workspace';
 import { canExecutorAction, changeExecutorState, executorBatches, initializeExecutor, configureExecutor, type ExecutorAction, type PublishedGraph } from '../data/executor-runtime';
@@ -36,11 +36,8 @@ import { MAAS_STREAM_EXECUTOR_ID, withMaasStreamCostExample } from '../data/maas
 const STATES = { ready: '待执行', running: '运行中', paused: '已暂停', waiting: '待人工确认', completed: '已完成', ended: '已结束' } as const;
 const BATCH_ACTIONS: Record<string, ExecutorAction> = { 开始: 'start', 暂停: 'pause', 启动: 'resume', 结束: 'finish-batch' };
 
-function costPerProduct(executor: LocalExecutor) {
-  const run = executor.branchRun;
-  if (!run) return undefined;
-  const count = totalProducts(executor, run.stages.map(stage => stage.products));
-  return count ? run.cost / count : undefined;
+function formatUnitCost(cents: number | undefined) {
+  return cents === undefined ? '—' : `¥ ${(cents / 100).toFixed(4)}`;
 }
 
 function formatLimits(value: string, executor: LocalExecutor) {
@@ -321,62 +318,9 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
       <p>多项上限同时达到时，需要全部调整。保存配置后仍保持暂停，请再次点击“继续运行”。</p>
     </Modal>
     {limitCalculatorOpen && <ExecutorProductionCalculator executor={executor} onClose={() => setLimitCalculatorOpen(false)} onConfigure={summary => { setLimitCalculatorOpen(false); setTrialSummary(summary); setSettingsSection('execution'); }} />}
-    {branchCostOpen && <Modal title="累计费用与运行详情" className="hawk-stream-detail-modal" centered open width={1120}
-      onCancel={() => setBranchCostOpen(false)} footer={<Button onClick={() => setBranchCostOpen(false)}>关闭</Button>}>
-      <section className="hawk-stream-panel" aria-label="执行器成本与运行">
-        <div className="hawk-stream-bento hawk-branch-cost-overview">
-          <div className="hawk-stream-spend">
-            <span>实际累计费用</span><strong>{money(branchRun?.cost ?? 0)}</strong>
-            {branchCostLimit(executor) !== undefined && <span>累计成本上限 {money(branchCostLimit(executor))}</span>}
-            <Button className="hawk-stream-estimate-button" onClick={() => { setBranchCostOpen(false); setLimitCalculatorOpen(true); }}>投入与产量试算</Button>
-          </div>
-          <div className="hawk-stream-output">
-            <span>可交付成品</span>
-            <strong>{terminalTotalIsComparable(executor) ? <>{products.toLocaleString()}<small> {executor.flows[topology.terminals[0]]?.product?.unit ?? '份'}</small></> : '按分支查看'}</strong>
-            {terminalTotalIsComparable(executor) && <span>实际单份成本 {products ? `¥ ${((branchRun?.cost ?? 0) / products / 100).toFixed(4)}` : '—'}</span>}
-          </div>
-        </div>
-        <div className="hawk-stream-table-heading"><h3>生产环节</h3></div>
-        <Table size="small" pagination={false} scroll={{ x: 930 }}
-          dataSource={workflowDisplayOrder(topology).map(index => {
-            const batch = batches[index];
-            const stage = branchRun?.stages[index];
-            let depth = 0;
-            for (let parent = topology.parents[index]; parent !== undefined && depth < batches.length; parent = topology.parents[parent]) depth++;
-            return { key: index, name: batch?.name ?? executor.flows[index].name, status: batch?.status ?? '初始化',
-              depth, processed: stage?.processed ?? 0, failed: batch?.failed ?? 0, outputs: batch?.success ?? 0,
-              pending: stage?.pendingRoutes?.length ?? 0, cost: stage?.cost ?? 0 };
-          })}
-          columns={[
-            { title: '生产环节', width: 280, render: (_, row) => <div className="hawk-branch-cost-stage" style={{ paddingInlineStart: Math.min(5, row.depth) * 20 }}>
-              {row.depth > 0 && <BranchesOutlined aria-hidden="true" />}
-              <div><strong>{row.name}</strong>{row.pending > 0 && <small>分流未处理 {row.pending.toLocaleString()} 条</small>}</div>
-              <Tag color={row.status === '已暂停' ? 'orange' : row.status === '运行中' ? 'blue' : row.status === '已完成' ? 'green' : undefined}>{row.status}</Tag>
-            </div> },
-            { title: '已处理输入', dataIndex: 'processed', align: 'right', render: (value: number) => value.toLocaleString() },
-            { title: '失败量', dataIndex: 'failed', align: 'right', render: (value: number) => value.toLocaleString() },
-            { title: '通过率', key: 'yield', align: 'right', render: (_, row) => row.processed ? `${(row.outputs / row.processed * 100).toFixed(1)}%` : '—' },
-            { title: '成功产物', dataIndex: 'outputs', align: 'right', render: (value: number) => value.toLocaleString() },
-            { title: '环节费用', dataIndex: 'cost', align: 'right', render: money },
-          ]} />
-        {branchRun?.stages.some(stage => stage.pendingRoutes?.length) && <Typography.Text type="secondary">上游成功产物包含分流未处理记录。可交付成品只统计下游终点。</Typography.Text>}
-        <div className="hawk-branch-settings">
-        {topology.terminals.map(i => {
-          const stage = branchRun?.stages[i];
-          return <div className="hawk-branch-product" key={i}><span>{executor.flows[i].name} · 每份成功成品成本</span><strong>{money(stage?.products ? stage.cost / stage.products : undefined)}</strong></div>;
-        })}
-        {branchRun && terminalTotalIsComparable(executor) && <div className="hawk-branch-product"><span>整条链路 · 每份成功成品成本</span><strong>{money(costPerProduct(executor))}</strong></div>}
-        {executor.referenceUnitCost !== undefined && <Typography.Text type="secondary">Delivery MCP 单条参考 {money(executor.referenceUnitCost)} · 单一样本，区间待形成</Typography.Text>}
-        <Typography.Text type="secondary">失败和实际重试花费计入成本。</Typography.Text>
-        {Boolean(executor.limitChanges?.length) && <details><summary>控制线修改记录</summary>
-          {(executor.limitChanges ?? []).slice().reverse().map((change, index) => <div key={index}>
-            <Typography.Text>{new Date(change.at).toLocaleString('zh-CN')} · {change.actor}</Typography.Text>
-            <p>修改前 {formatLimits(change.previous, executor)}</p><p>修改后 {formatLimits(change.next, executor)}</p>
-          </div>)}
-        </details>}
-        </div>
-      </section>
-    </Modal>}
+    {branchCostOpen && <ExecutorBranchCost executor={executor} batches={batches}
+      onClose={() => setBranchCostOpen(false)}
+      onEstimate={() => { setBranchCostOpen(false); setLimitCalculatorOpen(true); }} />}
     {relaySource && <ExecutorRelay from={relaySource} executor={executor} flows={effective.flows} links={workflowLinks(executor)}
       onClose={() => setRelaySource(undefined)} />}
     {/* If the run finishes mid-edit, show the saved limits in place of the unsaved draft. */}
@@ -414,4 +358,101 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
       }} />}
     <Modal title="执行器输入资源" open={inputPreviewOpen} onCancel={() => setInputPreviewOpen(false)} footer={<Button onClick={() => setInputPreviewOpen(false)}>关闭</Button>}><Typography.Paragraph copyable style={{ overflowWrap: 'anywhere' }}>{executor.input}</Typography.Paragraph><Typography.Text type="secondary">本次执行器的初始输入；下游批次接收对应上游的成功产出。</Typography.Text></Modal>
   </div>;
+}
+
+function ExecutorBranchCost({ executor, batches, onClose, onEstimate }: {
+  executor: LocalExecutor;
+  batches: BatchRow[];
+  onClose: () => void;
+  onEstimate: () => void;
+}) {
+  const [branchCostTab, setBranchCostTab] = useState('overview');
+  const topology = workflowTopology(executor);
+  const branchRun = executor.branchRun;
+  const products = totalProducts(executor, branchRun?.stages.map(stage => stage.products) ?? []);
+  const costPathOptions = topology.terminals.map(index => ({
+    key: `branch:${executor.flows[index].id}`,
+    label: executor.flows[index].name,
+    index,
+  }));
+  const selectedCostPath = costPathOptions.find(option => option.key === branchCostTab);
+  const costPath = new Set<number>();
+  for (let index = selectedCostPath?.index; index !== undefined && !costPath.has(index); index = topology.parents[index]) {
+    costPath.add(index);
+  }
+  const costRows = workflowDisplayOrder(topology).filter(index => !selectedCostPath || costPath.has(index));
+  const pathStages = costRows.map(index => branchRun?.stages[index]);
+  const shownCost = selectedCostPath
+    ? pathStages.reduce((sum, stage) => sum + (stage?.cost ?? 0), 0)
+    : branchRun?.cost ?? 0;
+  const shownProducts = selectedCostPath ? branchRun?.stages[selectedCostPath.index]?.products ?? 0 : products;
+  const canShowProducts = Boolean(selectedCostPath) || terminalTotalIsComparable(executor);
+  const productUnit = executor.flows[selectedCostPath?.index ?? topology.terminals[0]]?.product?.unit ?? '份';
+  const stageUnitCosts = costRows.map(index => {
+    const stage = branchRun?.stages[index];
+    const units = topology.children[index].length ? batches[index]?.success : stage?.products;
+    return stage && units ? stage.cost / units : undefined;
+  });
+  const pathUnitCost = stageUnitCosts.every(cost => cost !== undefined)
+    ? stageUnitCosts.reduce((sum, cost) => sum + cost, 0)
+    : undefined;
+  const shownUnitCost = selectedCostPath ? pathUnitCost : shownProducts ? shownCost / shownProducts : undefined;
+
+  const costDetails = <section className="hawk-stream-panel" aria-label="执行器成本与运行">
+    <div className="hawk-stream-bento hawk-branch-cost-overview">
+      <div className="hawk-stream-spend">
+        <span>实际累计费用</span><strong>{money(shownCost)}</strong>
+        {!selectedCostPath && branchCostLimit(executor) !== undefined && <span>累计成本上限 {money(branchCostLimit(executor))}</span>}
+        {!selectedCostPath && executor.runMode === 'stream' && <Button className="hawk-stream-estimate-button" onClick={onEstimate}>投入与产量试算</Button>}
+      </div>
+      <div className="hawk-stream-output">
+        <span>可交付成品</span>
+        <strong>{canShowProducts ? <>{shownProducts.toLocaleString()}<small> {productUnit}</small></> : '按分支查看'}</strong>
+        {canShowProducts && <span>实际单份成本 {formatUnitCost(shownUnitCost)}</span>}
+      </div>
+    </div>
+    <div className="hawk-stream-table-heading"><h3>生产环节</h3></div>
+    <Table size="small" pagination={false} scroll={{ x: 930 }}
+      dataSource={costRows.map(index => {
+        const batch = batches[index];
+        const stage = branchRun?.stages[index];
+        let depth = 0;
+        for (let parent = topology.parents[index]; parent !== undefined && depth < batches.length; parent = topology.parents[parent]) depth++;
+        return { key: index, name: batch?.name ?? executor.flows[index].name, status: batch?.status ?? '初始化',
+          depth, processed: stage?.processed ?? 0, failed: batch?.failed ?? 0, outputs: batch?.success ?? 0,
+          pending: stage?.pendingRoutes?.length ?? 0, cost: stage?.cost ?? 0 };
+      })}
+      columns={[
+        { title: '生产环节', width: 280, render: (_, row) => <div className="hawk-branch-cost-stage" style={{ paddingInlineStart: Math.min(5, row.depth) * 20 }}>
+          {row.depth > 0 && <BranchesOutlined aria-hidden="true" />}
+          <div><strong>{row.name}</strong>{row.pending > 0 && <small>分流未处理 {row.pending.toLocaleString()} 条</small>}</div>
+          <Tag color={row.status === '已暂停' ? 'orange' : row.status === '运行中' ? 'blue' : row.status === '已完成' ? 'green' : undefined}>{row.status}</Tag>
+        </div> },
+        { title: '已处理输入', dataIndex: 'processed', align: 'right', render: (value: number) => value.toLocaleString() },
+        { title: '失败量', dataIndex: 'failed', align: 'right', render: (value: number) => value.toLocaleString() },
+        { title: '通过率', key: 'yield', align: 'right', render: (_, row) => row.processed ? `${(row.outputs / row.processed * 100).toFixed(1)}%` : '—' },
+        { title: '成功产物', dataIndex: 'outputs', align: 'right', render: (value: number) => value.toLocaleString() },
+        { title: '环节费用', dataIndex: 'cost', align: 'right', render: money },
+      ]} />
+    {pathStages.some(stage => stage?.pendingRoutes?.length) && <Typography.Text type="secondary">上游成功产物包含分流未处理记录。可交付成品只统计下游终点。</Typography.Text>}
+    <div className="hawk-branch-settings">
+      {!selectedCostPath && executor.referenceUnitCost !== undefined && <Typography.Text type="secondary">Delivery MCP 单条参考 {money(executor.referenceUnitCost)} · 单一样本，区间待形成</Typography.Text>}
+      <Typography.Text type="secondary">失败和实际重试花费计入成本。</Typography.Text>
+      {!selectedCostPath && Boolean(executor.limitChanges?.length) && <details><summary>控制线修改记录</summary>
+        {(executor.limitChanges ?? []).slice().reverse().map((change, index) => <div key={index}>
+          <Typography.Text>{new Date(change.at).toLocaleString('zh-CN')} · {change.actor}</Typography.Text>
+          <p>修改前 {formatLimits(change.previous, executor)}</p><p>修改后 {formatLimits(change.next, executor)}</p>
+        </div>)}
+      </details>}
+    </div>
+  </section>;
+
+  const activeKey = selectedCostPath?.key ?? 'overview';
+  return <Modal title="累计费用与运行详情" className="hawk-stream-detail-modal" centered open width={1120}
+    onCancel={onClose} footer={<Button onClick={onClose}>关闭</Button>}>
+    {costPathOptions.length < 2 ? costDetails : <Tabs className="hawk-branch-cost-tabs" activeKey={activeKey} onChange={setBranchCostTab}
+      items={[{ key: 'overview', label: '总览' }, ...costPathOptions].map(({ key, label }) => ({
+        key, label, children: key === activeKey ? costDetails : undefined,
+      }))} />}
+  </Modal>;
 }
