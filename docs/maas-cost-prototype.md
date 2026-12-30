@@ -11,3 +11,9 @@
 `batch-detail-page.tsx`、`batch-detail.css`、`batch-common-controls.tsx`、`project-detail-page.tsx` 和 `executor-workbench.tsx` 是共享文件。保留双方各自新增的入口和样式。MAAS 的批次、流式查询和失败重试限制都由演示条件隔离。费用查询、样例数据和项目导出主要集中在 `maas-cost-demo.ts`、`maas-stream-cost-demo.ts`、`maas-stream-cost.tsx` 和 `project-maas-export.tsx`。
 
 `delivery.ts` 提取了共用的 CSV 序列化函数，交付文件仍沿用原有列、排序和转义规则。
+
+## 批次详情交付区同步
+
+- MaaS 通用布局首次进入远端 [`8fa037d`](https://github.com/Isaac-some/Machine-Annotation-Platform-Product-Prototype-Demo/commit/8fa037da96a7dc0b3006be943f447ad98998f3f5)。当时「失败、被过滤和未处理记录」仅对 MaaS 演示可见，其他入口继续在底部交付卡显示旧的导出和记录按钮。
+- [`22d6cc3`](https://github.com/Isaac-some/Machine-Annotation-Platform-Product-Prototype-Demo/commit/22d6cc3ba54e7dff323b01aa370378be7658f192)继承了该条件，并统一了分支的批次状态。该提交的批次详情差异位于状态和运行控制区，底部交付区未被改写。
+- 本次统一普通批次、执行器和 MaaS 演示的底部布局。交付卡保留已生成文件的复制、下载，异常记录在独立入口查看。普通结果的导出和记录从批次进度区进入。MaaS 费用仍在成本详情查看和导出。

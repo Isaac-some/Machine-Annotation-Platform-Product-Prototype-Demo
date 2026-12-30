@@ -267,7 +267,7 @@ export function maasDemoBatch(run: MaasRun, batch: BatchRow): BatchRow {
     ],
     createdAt: batch.createdAt || date, updatedAt: run.phaseAt ? new Date(run.phaseAt).toISOString() : date,
     material: '电子书', notice: '飞书消息', inputResource: `PCID-DEMO-${batch.id}`,
-    deliveryResource: `tos://demo/batch-${batch.id}/delivery.csv`,
+    deliveryResource: success > 0 ? `tos://demo/batch-${batch.id}/delivery.csv` : undefined,
     outputFields: ['rowkey', '正文'],
     nodes: [
       { seq: 1, name: '读取电子书', status: run.phase === 'idle' ? '待处理' : '已完成', cost: '—' },
@@ -276,4 +276,14 @@ export function maasDemoBatch(run: MaasRun, batch: BatchRow): BatchRow {
     ],
     failureDetails,
   };
+}
+
+export function maasDemoDeliveryCsv(batch: BatchRow) {
+  const failures = new Set(batch.failureDetails?.map(row => row.rowkey));
+  const rows: string[][] = [['rowkey', '正文']];
+  for (let index = 1; index <= batch.total; index++) {
+    const key = rowkey(index);
+    if (!failures.has(key)) rows.push([key, `模拟正文 ${index}`]);
+  }
+  return serializeCsv(rows);
 }

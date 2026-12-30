@@ -18,8 +18,9 @@ import { canFinishBatch, canRetryBatch, hasBlockingBatchIssues, prepareBatchRetr
 import { BatchCommonControls } from './batch-common-controls';
 import { canViewProject, UNAVAILABLE } from '../data/message-center';
 import { useDemoAccount } from '../message-center';
-import { MAAS_EXAMPLE, MAAS_KEY_LIMIT_ISSUE, MAAS_PRICE_LABEL, MAAS_PROJECT_BATCH_IDS, MAAS_PROJECT_ID, MAAS_PROJECT_PATH, canRunMaasAction, maasCostDetailsCsv, maasDemoBatch, maasRun, maasMoney, readMaasCostSnapshot, runMaasBatchAction, useMaasLedger } from '../data/maas-cost-demo';
+import { MAAS_EXAMPLE, MAAS_KEY_LIMIT_ISSUE, MAAS_PRICE_LABEL, MAAS_PROJECT_BATCH_IDS, MAAS_PROJECT_ID, MAAS_PROJECT_PATH, canRunMaasAction, maasCostDetailsCsv, maasDemoBatch, maasDemoDeliveryCsv, maasRun, maasMoney, readMaasCostSnapshot, runMaasBatchAction, useMaasLedger } from '../data/maas-cost-demo';
 import { saveBatchFile } from '../data/batch-artifacts';
+import { serializeCsv } from '../data/delivery';
 import { MaasStreamCost } from './maas-stream-cost';
 import { incomingMapping } from './node-input-mapping';
 import { mappingIssue, withBatchOutputs } from '../data/executor-topology';
@@ -339,11 +340,8 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const copy = async (value: string) => {
     try { await navigator.clipboard.writeText(value); msg.success("已复制"); } catch { msg.error("复制失败，请选择资源文字复制"); }
   };
-  const download = (kind: string) => {
-    if (kind === 'delivery') {
-      const job = readWorkspace().exportJobs?.find(item => item.resource === batch.deliveryResource && item.status === 'succeeded');
-      if (job) { downloadDelivery(job); return; }
-    }
+  const downloadInput = () => {
+    const kind = 'input';
     const data = { localPrototype: true, exportedAt: new Date().toISOString(), kind, batchId: batch.id, batchName: batch.name,
       inputResource: batch.inputResource, deliveryResource: batch.deliveryResource ?? null, status: batch.status,
       failed: batch.failed, filtered: batch.filtered, outputFields: batch.outputFields ?? [] };
@@ -351,6 +349,25 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = "batch-" + batch.id + "-" + kind + "-metadata.json"; anchor.click(); URL.revokeObjectURL(url);
     msg.success("已导出本地批次元数据 JSON");
   };
+  const deliveryJob = workspace.exportJobs?.find(job =>
+    job.batchId === batch.id && job.status === 'succeeded' && job.resource === batch.deliveryResource);
+  const downloadDeliveryFile = deliveryJob ? () => downloadDelivery(deliveryJob) :
+    maasDemo && batch.deliveryResource && batch.success > 0 ? () =>
+      saveBatchFile(`batch-${batch.id}-delivery.csv`, new Blob([maasDemoDeliveryCsv(batch)], { type: 'text/csv;charset=utf-8' })) : undefined;
+  const failureDetails = batch.failureDetails ?? [];
+  const sampleFailureFile = batch.demoArtifactFiles?.failed;
+  const failureFile = sampleFailureFile ??
+    (batch.failed > 0 && failureDetails.length
+      ? { name: `batch-${batch.id}-error.csv`, get text() { return serializeCsv([
+        ['数据主键', '错误说明'], ...failureDetails.map(row => [row.rowkey, row.message]),
+      ]); } } : undefined);
+  const unprocessed = batch.total < 0 ? undefined : Math.max(0, batch.total - batch.success - batch.failed - batch.filtered);
+  const exceptionGroups = [
+    { label: '失败', count: batch.failed, file: failureFile },
+    { label: '被过滤', count: batch.filtered, file: batch.demoArtifactFiles?.filtered },
+    { label: '未处理', count: unprocessed },
+  ];
+  const pendingRoutes = execution?.pendingRoutes;
   const exportSnapshot = () => {
     const snapshot = {
       localPrototype: true,
@@ -478,6 +495,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
             {execution?.pendingRoutes && <Button type="link" onClick={execution.pendingRoutes.onOpen}>分流未处理 {execution.pendingRoutes.count} 条</Button>}
             <Button type="link" onClick={() => setFailureDetailsOpen(true)} disabled={batch.failed <= 0 && !batch.batchIssues?.length && !batch.failureDetails?.length}>失败详情</Button>
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
+            {!maasDemo && <DeliveryControls batchId={batch.id} />}
           </Space>
         </div>
         <Space className="hawk-batch-actions" size={10} wrap>
@@ -525,31 +543,35 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       <button className="hawk-batch-minimap" aria-label="小地图：适应画布" onClick={fitView}><svg viewBox={"-30 -30 " + (graphWidth + 60) + " " + (graphHeight + 60)}>{batch.nodes.map((node, index) => <rect key={node.seq} x={position(index).x} y={position(index).y} width={NODE_W} height={NODE_H} rx={8} fill="#fff" stroke="#cbd5e1" strokeWidth={4} />)}<rect x={-offset.x / scale} y={-offset.y / scale} width={viewport.width / scale} height={viewport.height / scale} fill="none" stroke="#91caff" strokeWidth={3} /></svg></button>
     </div>
     <div className="hawk-batch-resources">
-      <div className="hawk-batch-resource-input"><span>输入资源</span><Typography.Text ellipsis={{ tooltip: batch.inputResource }}>{batch.inputResource || (execution?.waiting ? '等待前置批次产出' : execution ? '待配置输入' : '-')}</Typography.Text><Tooltip title="复制输入资源"><Button aria-label="复制输入资源" type="text" size="small" icon={<CopyOutlined />} disabled={!batch.inputResource} onClick={() => copy(batch.inputResource)} /></Tooltip><Tooltip title="导出本地资源元数据 JSON"><Button aria-label="导出输入资源元数据" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("input")} /></Tooltip><Button aria-label="编辑输入资源" type="text" size="small" icon={<EditOutlined />} disabled={configurationReadOnly} onClick={() => { if (execution) { execution.onEditInput(); return; } setInputValue(batch.inputResource); setInputOpen(true); }} /></div>
+      <div className="hawk-batch-resource-input"><span>输入资源</span><Typography.Text ellipsis={{ tooltip: batch.inputResource }}>{batch.inputResource || (execution?.waiting ? '等待前置批次产出' : execution ? '待配置输入' : '-')}</Typography.Text><Tooltip title="复制输入资源"><Button aria-label="复制输入资源" type="text" size="small" icon={<CopyOutlined />} disabled={!batch.inputResource} onClick={() => copy(batch.inputResource)} /></Tooltip><Tooltip title="导出本地资源元数据 JSON"><Button aria-label="导出输入资源元数据" type="text" size="small" icon={<DownloadOutlined />} onClick={downloadInput} /></Tooltip><Button aria-label="编辑输入资源" type="text" size="small" icon={<EditOutlined />} disabled={configurationReadOnly} onClick={() => { if (execution) { execution.onEditInput(); return; } setInputValue(batch.inputResource); setInputOpen(true); }} /></div>
       <div className="hawk-batch-resource-delivery">
-        <span>交付文件</span><Typography.Text ellipsis={{ tooltip: batch.deliveryResource }}>{batch.deliveryResource || "-"}</Typography.Text>
+        <span>交付文件</span><Typography.Text className="hawk-batch-delivery-resource" ellipsis={{ tooltip: batch.deliveryResource }}>{batch.deliveryResource || "暂无交付文件"}</Typography.Text>
         {batch.deliveryResource && <>
           <Button aria-label="复制交付资源" type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(batch.deliveryResource!)} />
-          <Tooltip title={maasDemo ? "下载交付文件" : "下载交付文件；旧资源仅提供原有元数据"}><Button aria-label="下载交付文件" type="text" size="small" icon={<DownloadOutlined />} onClick={() => download("delivery")} /></Tooltip>
         </>}
-        {!maasDemo && <DeliveryControls batchId={batch.id} />}
+        {downloadDeliveryFile && <Button aria-label="下载交付文件" type="link" size="small" icon={<DownloadOutlined />} onClick={downloadDeliveryFile}>下载</Button>}
       </div>
-      {maasDemo && <section className="hawk-batch-failure-files">
-      <Button className="hawk-batch-resource-failed" aria-expanded={failureRecordsOpen}
-        onClick={() => setFailureRecordsOpen(open => !open)}>
-        失败&被过滤&未处理记录 <CaretRightOutlined rotate={failureRecordsOpen ? 90 : 0} />
-      </Button>
-      {failureRecordsOpen && <div className="hawk-batch-failure-files-content">
-        <div><span>失败</span>{batch.failed ? <><Typography.Text ellipsis>tos://…/error.csv</Typography.Text>
-          <Button aria-label="复制失败文件链接" type="link" onClick={() => copy(`tos://demo/batch-${batch.id}/error.csv`)}>复制</Button>
-          <Button aria-label="下载失败文件" type="link" onClick={() => saveBatchFile(`batch-${batch.id}-error.csv`, new Blob(['数据主键,错误说明\n' + (batch.failureDetails ?? []).map(row => `${row.rowkey},${row.message}`).join('\n')], { type: 'text/csv;charset=utf-8' }))}>下载</Button>
-        </> : <Typography.Text type="secondary">0 条</Typography.Text>}</div>
-        <div><span>被过滤</span>{batch.filtered ? <><Typography.Text ellipsis>tos://…/filter.csv</Typography.Text>
-          <Button aria-label="复制被过滤文件链接" type="link" onClick={() => copy(`tos://demo/batch-${batch.id}/filter.csv`)}>复制</Button>
-          <Button aria-label="下载被过滤文件" type="link" onClick={() => saveBatchFile(`batch-${batch.id}-filter.csv`, new Blob(['数据主键\n'], { type: 'text/csv;charset=utf-8' }))}>下载</Button>
-        </> : <Typography.Text type="secondary">0 条</Typography.Text>}</div>
-      </div>}
-      </section>}
+      <section className="hawk-batch-failure-files">
+        <Button className="hawk-batch-resource-failed" aria-expanded={failureRecordsOpen}
+          onClick={() => setFailureRecordsOpen(open => !open)}>
+          失败&amp;被过滤&amp;未处理记录 <CaretRightOutlined rotate={failureRecordsOpen ? 90 : 0} />
+        </Button>
+        {failureRecordsOpen && <div className="hawk-batch-failure-files-content" aria-label="异常记录">
+          {exceptionGroups.map(({ label, count, file }) => <div key={label}>
+            <span>{label}</span><Typography.Text>{count === undefined || count < 0 ? '数量待确认' : `${n(count)} 条`}</Typography.Text>
+            {file && <Button aria-label={`下载${label}文件`} type="link" onClick={() =>
+              saveBatchFile(file.name, new Blob([file.text], { type: 'text/csv;charset=utf-8' }))}>下载</Button>}
+          </div>)}
+          {(failureDetails.length > 0 || Boolean(batch.batchIssues?.length)) && <Button type="link" onClick={() => {
+            setFailureRecordsOpen(false);
+            setFailureDetailsOpen(true);
+          }}>查看失败详情</Button>}
+          {pendingRoutes && <Button type="link" onClick={() => {
+            setFailureRecordsOpen(false);
+            pendingRoutes.onOpen();
+          }}>查看分流未处理（{pendingRoutes.count} 条）</Button>}
+        </div>}
+      </section>
     </div>
     {!maasDemo && <BatchDeliveryStatus batchId={batch.id} />}
     {throughputOpen && <NodeThroughputDrawer

@@ -30,6 +30,11 @@
 .hawk-batch-progress-tools .ant-btn{height:24px;padding:0;font-size:14px;color:#1677ff}
 .hawk-batch-progress-tools .ant-btn:hover{color:#4096ff}
 @media(max-width:700px){.hawk-batch-progress-links{width:100%;flex-wrap:wrap;gap:8px 14px}.hawk-batch-progress-links .hawk-batch-progress{flex:1 1 220px}.hawk-batch-progress-tools{flex-shrink:0}}
+.hawk-batch-progress-tools{flex-wrap:wrap}
+.hawk-batch-delivery-resource{flex:1}
+.hawk-batch-failure-files-content>div>span:first-child{width:58px;flex-basis:58px}
+.hawk-batch-failure-files-content>.ant-btn+.ant-btn{margin-left:12px}
+@media(max-width:640px){.hawk-batch-failure-files-content{left:0;right:auto;width:min(100%,calc(100vw - 48px))}}
 
 /* Keep the resource dock visible on standalone project batch details too. */
 .hawk-batch-page:not(.hawk-batch-embedded){min-height:calc(100dvh - 56px)}
