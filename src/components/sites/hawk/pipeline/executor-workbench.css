@@ -152,3 +152,10 @@
   .hawk-executor-queue { min-height:118px; padding-block:6px 4px }
 }
 @media(max-width:640px) { .hawk-executor-queue { flex:auto; max-height:295px } }
+
+.hawk-branch-cost-overview{grid-template-rows:auto}
+.hawk-branch-cost-overview .hawk-stream-spend{grid-row:auto}
+.hawk-branch-cost-stage{display:flex;align-items:center;gap:8px;min-height:26px}
+.hawk-branch-cost-stage>.anticon{color:#547eb2}
+.hawk-branch-cost-stage small{display:block;color:#8e570c;font-size:12px}
+.hawk-branch-cost-stage .ant-tag{margin-inline-start:auto;margin-inline-end:0}

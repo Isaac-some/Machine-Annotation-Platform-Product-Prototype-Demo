@@ -169,9 +169,12 @@ export function mappingIssue(executor: LocalExecutor, allowMissing = false) {
 }
 
 export function mappedValues(executor: LocalExecutor, index: number, values: Record<string, string | number>) {
-  return Object.fromEntries(Object.entries(executor.fieldMappings?.[executor.flows[index].id] ?? {}).flatMap(([target, source]) =>
+  const flow = executor.flows[index];
+  const configured = executor.fieldMappings?.[flow.id] ?? {};
+  const entries = new Map((flow.inputs ?? []).map(field => [field.name, field.name]));
+  for (const [target, source] of Object.entries(configured)) entries.set(target, source);
+  return Object.fromEntries([...entries].flatMap(([target, source]) =>
     Object.hasOwn(values, source) ? [[target, values[source]]] : []));
-
 }
 
 export function saveExecutorTemplate(workspace: LocalWorkspace, executor: LocalExecutor) {

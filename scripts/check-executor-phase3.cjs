@@ -223,13 +223,8 @@ async function verifyCreation(page) {
   await page.getByRole('button', { name: /查看第2步/ }).click();
   await page.getByRole('button', { name: '查看节点配置：视频切片' }).click();
   await page.getByRole('tab', { name: '高级配置' }).click();
-  await page.getByRole('combobox', { name: 'B · 片段处理 tos_path 来源' }).waitFor();
-  const loaded = await page.evaluate(key => {
-    const w = JSON.parse(window.__hawkDemoMemory.strings.get(key));
-    return w.executors.find(executor => executor.id.startsWith('executor-') && executor.flows[0]?.id === 'phase3-a');
-  }, store);
-  assert.equal(loaded.links.length, 5);
-  assert.equal(loaded.fieldMappings['phase3-b'].tos_path, 'tos_path');
+  assert.equal(await page.locator('.hawk-node-mapping').count(), 0);
+  assert.equal(await page.getByRole('button', { name: '字段映射', exact: true }).count(), 0);
   await page.keyboard.press('Escape');
 }
 
@@ -251,7 +246,8 @@ async function verifyWorkbench(page) {
   await page.getByRole('button', { name: /查看第2步/ }).click();
   await page.getByRole('button', { name: '查看节点配置：视频切片' }).click();
   await page.getByRole('tab', {name:'高级配置'}).click();
-  await page.getByRole('combobox', { name: 'B · 片段处理 tos_path 来源' }).waitFor();
+  assert.equal(await page.locator('.hawk-node-mapping').count(), 0);
+  assert.equal(await page.getByRole('button', { name: '字段映射', exact: true }).count(), 0);
   await shot(page, '02-字段映射');
   await annotated(page, '02-字段映射', [[page.locator('.hawk-node-mapping'), '3 兼容字段原值映射']]);
   await page.keyboard.press('Escape');
@@ -283,10 +279,10 @@ async function verifyWorkbench(page) {
   await shot(page, '03b-执行器信息');
   await annotated(page, '03b-执行器信息', [[page.getByRole('button', { name: /查看执行器成本详情/ }), '9 执行器级成本入口'], [page.getByRole('button', { name: /保存为模板|取消此模板/ }), '11 显式保存组合与映射']]);
   await page.getByRole('button', { name: /查看执行器成本详情/ }).click();
-  await page.getByRole('dialog', { name: '执行器成本详情' }).waitFor();
+  await page.getByRole('dialog', { name: '累计费用与运行详情' }).waitFor();
   await shot(page, '05-执行器成本');
-  await annotated(page, '05-执行器成本', [[page.getByRole('dialog', { name: '执行器成本详情' }).locator('.ant-modal-body'), '12 成本口径、样本与修改记录']]);
-  await page.getByRole('dialog', { name: '执行器成本详情' }).locator('.ant-modal-footer button').first().click();
+  await annotated(page, '05-执行器成本', [[page.getByRole('dialog', { name: '累计费用与运行详情' }).locator('.ant-modal-body'), '12 成本口径、样本与修改记录']]);
+  await page.getByRole('dialog', { name: '累计费用与运行详情' }).locator('.ant-modal-footer button').first().click();
   await start(page);
   await point.click();
   const pauseBranch = page.getByRole('button', { name: '暂停', exact: true });

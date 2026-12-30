@@ -47,7 +47,7 @@ test('templates retain version, topology and original typed mapping without inpu
   assert.equal(template.input, undefined);
   assert.equal(mappedValues(executor(w), 1, { tos_path: 123 }).tos_path, 123);
   executor(w).fieldMappings = {};
-  assert.equal(canExecutorAction(w, executor(w), 'start'), false);
+  assert.equal(canExecutorAction(w, executor(w), 'start'), true);
 });
 
 test('template library separates recommended templates from project-owned templates and removes by source executor', () => {

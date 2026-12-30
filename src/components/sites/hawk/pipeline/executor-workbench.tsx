@@ -4,8 +4,8 @@ import { demoStorage } from '../../../../lib/demo-storage';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from "next/navigation";
 import { dismissLinkedPanel, useRouter } from "@/lib/demo-navigation";
-import { Alert, Button, Empty, message, Modal, Space, Tag, Typography } from 'antd';
-import { ArrowLeftOutlined, PauseOutlined, PlayCircleOutlined, SettingOutlined } from '@ant-design/icons';
+import { Alert, Button, Empty, message, Modal, Space, Table, Tag, Typography } from 'antd';
+import { ArrowLeftOutlined, BranchesOutlined, PauseOutlined, PlayCircleOutlined, SettingOutlined } from '@ant-design/icons';
 import { readWorkspace, useWorkspace, writeWorkspace, WORKSPACE_RESUME_EVENT, type LocalExecutor } from '../data/local-workspace';
 import { canExecutorAction, changeExecutorState, executorBatches, initializeExecutor, configureExecutor, type ExecutorAction, type PublishedGraph } from '../data/executor-runtime';
 import type { PipelineDraft } from '../data/mock-pipelines';
@@ -19,12 +19,11 @@ import { executorSettings, batchSuccessRate } from '../data/executor-settings';
 import './executor-workbench.css';
 import { retryStreamStage, toggleStreamStage, streamLimitBlocks } from '../data/executor-streaming';
 import { ExecutorStreamPanel, ExecutorCloneButton } from './executor-stream-panel';
-import { branchCostLimit, branchLimitBlocks, retryPendingRoute, toggleBranchStage } from '../data/executor-branch-run';
-import { isExecutorTemplateSaved, mappingIssue, relayIssue, withBatchOutputs, removeExecutorTemplate, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowLinks, workflowTopology } from '../data/executor-topology';
+import { branchCostLimit, branchLimitBlocks, toggleBranchStage } from '../data/executor-branch-run';
+import { isExecutorTemplateSaved, mappingIssue, relayIssue, withBatchOutputs, removeExecutorTemplate, saveExecutorTemplate, terminalTotalIsComparable, totalProducts, workflowDisplayOrder, workflowLinks, workflowTopology } from '../data/executor-topology';
 import { phase3PublishedGraphs, withPhase3Example } from '../data/phase3-examples';
 import { ExecutorQueue } from './executor-queue';
 import { ExecutorRelay } from './executor-relay';
-import { firstMissingMapping } from '../project/node-input-mapping';
 import { money } from './executor-branch-settings';
 import { withPhase2Examples } from '../data/phase2-examples';
 import { resumeProductionForecast } from '../data/executor-resume-forecast';
@@ -91,9 +90,8 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const [settingsSection, setSettingsSection] = useState<ExecutorConfigurationSection | null>(
     query.get('panel') === 'configuration' ? 'input' : query.get('panel') === 'branch-config' ? 'execution' : null,
   );
-  const [branchCostOpen, setBranchCostOpen] = useState(false);
+  const [branchCostOpen, setBranchCostOpen] = useState(query.get('panel') === 'branch-cost');
   const [relaySource, setRelaySource] = useState<string>();
-  const [mappingBatchId, setMappingBatchId] = useState<number>();
   const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
   const [limitCalculatorOpen, setLimitCalculatorOpen] = useState(false);
   const [trialSummary, setTrialSummary] = useState<string>();
@@ -133,9 +131,9 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const branchStage = branchRun?.stages[viewedIndex];
   const topology = workflowTopology(executor);
   const effective = withBatchOutputs(executor, batches);
-  const mappingError = branchMode && !runtime?.started ? mappingIssue(effective) : undefined;
+  const mappingError = branchMode && !runtime?.started ? mappingIssue(effective, true) : undefined;
   const relayError = branchMode && !runtime?.started ? relayIssue(effective) : undefined;
-  const selectBatch = (batchId: number) => { setMappingBatchId(undefined); setViewedBatchId(batchId); };
+  const selectBatch = (batchId: number) => setViewedBatchId(batchId);
   const openInput = () => setSettingsSection('input');
   const closeSettings = () => {
     setSettingsSection(null);
@@ -280,10 +278,6 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
             const invalid = executor.flows.find(flow => relayIssue({ ...effective, links:executor.links?.filter(link => link.from === flow.id) }));
             setRelaySource(invalid?.id);
           }}>配置分支条件</Button>}
-          {!relayError && mappingError && <Button type="link" size="small" onClick={() => {
-            const target = firstMissingMapping(effective);
-            if (target !== undefined) { setViewedBatchId(target); setMappingBatchId(target); }
-          }}>补齐必填映射</Button>}
           {executor.runMode !== 'stream' && runtime?.state === 'waiting' && current?.failed > 0 && <Button block onClick={() => runAction('retry')}>重试失败数据（{current.failed} 条）</Button>}<Button aria-label={primaryLabel} block type="primary" size="large" icon={runtime?.state === 'running' ? <PauseOutlined /> : <PlayCircleOutlined />} disabled={Boolean(storageError) || Boolean(runtime?.state === 'waiting' && current?.finish) || !awaitingDemo && !canExplainReachedLimits && !canExecutorAction(workspace, executor, primaryAction)} onClick={() => runAction(primaryAction)}>{primaryLabel}</Button>{(branchMode || executor.runMode === 'stream') && canExecutorAction(workspace, executor, 'end') && <Button block onClick={() => runAction('end')}>结束执行器</Button>}<p>{branchMode ? draining ? `${executor.runMode === 'stream' ? '停止请求已发出' : '已停止派发，正在收尾'}，已派发任务剩余 ${inFlight} 条。` : limitsCleared ? '限制已解除，可手动继续运行。' : runtime?.reason ?? (relayError || mappingError || (!executor.input ? '请先配置本次输入资源。' : runtime?.started ? '各批次按分支条件独立处理。' : '启动后将锁定输入、运行方式和分支规则。')) : awaitingDemo ? '演示数据已准备，点击“开始演示”后才会推进。' : draining ? `已停止新增取入；已取入 ${executor.stream?.admitted ?? 0} 条，在途剩余 ${inFlight} 条。收尾期间费用可能增加，完成后停止。` : executor.runMode === 'stream' && executor.stream?.reason ? executor.stream.reason : executor.runMode === 'stream' ? (runtime?.started ? '达到任一运行上限后全部暂停，未完成队列保留；是否继续由你决定。' : '启动时确认本轮输入，成本、取入上限与成品目标均可选。') : runtime?.state === 'waiting' ? '核对当前结果后，确认结束并接续下一步。' : runtime?.state === 'paused' ? '当前进度已保留，继续后接着处理。' : runtime?.state === 'completed' ? '全部批次已完成本地模拟，结果可按批次查看。' : runtime?.started ? '按本次执行模式判断是否自动接续。' : '先配置本次输入，再按既定顺序一键运行。'}</p></footer>
       </aside>
       <main className="hawk-executor-main" aria-label="执行器批次详情">
@@ -301,14 +295,12 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
           activeRunMs: executor.runMode === 'stream' ? (runtime?.started ? executor.stream?.stageActiveMs?.[viewedIndex] : 0) : undefined,
           showRunClock: executor.runMode === 'stream' && !branchMode,
           showBatchCaption: false,
-          mappingRequested: mappingBatchId === viewed.id,
-          onMappingClosed: () => setMappingBatchId(undefined),
           batchControl: branchStage && <Button autoInsertSpace={false} disabled={runtime?.state !== 'running' || draining || branchStage.targetReached || branchStage.complete} onClick={changeBranch}>
             {branchStage.paused ? '恢复此批次' : '暂停'}
           </Button>,
           pendingRoutes: branchStage?.pendingRoutes?.length ? {
-            count: branchStage.pendingRoutes.length,
-            onOpen: () => setRelaySource(executor.flows[viewedIndex].id),
+            records: branchStage.pendingRoutes,
+            targetName: index => executor.flows[index]?.name ?? '',
           } : undefined,
           waiting: Boolean(viewed.inputFromBatchId && !viewed.inputResource),
           inputEditable: viewedIndex === topology.root && !runtime?.started,
@@ -333,9 +325,46 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
       <p>多项上限同时达到时，需要全部调整。保存配置后仍保持暂停，请再次点击“继续运行”。</p>
     </Modal>
     {limitCalculatorOpen && <ExecutorProductionCalculator executor={executor} onClose={() => setLimitCalculatorOpen(false)} onConfigure={summary => { setLimitCalculatorOpen(false); setTrialSummary(summary); setSettingsSection('execution'); }} />}
-    {branchCostOpen && <Modal title="执行器成本详情" open width={680} onCancel={() => setBranchCostOpen(false)} footer={<Button onClick={() => setBranchCostOpen(false)}>关闭</Button>}>
-      <div className="hawk-branch-settings">
-        <dl className="hawk-branch-cost-metrics"><div><dt>实际累计成本</dt><dd>{money(branchRun?.cost ?? 0)}</dd>{branchCostLimit(executor) !== undefined && <Typography.Text type="secondary">累计成本上限 {money(branchCostLimit(executor))}</Typography.Text>}</div><div><dt>每条已处理成本</dt><dd>{money(branchRun?.admitted && branchRun.stages[topology.root].processed ? branchRun.cost / branchRun.stages[topology.root].processed : undefined)}</dd></div></dl>
+    {branchCostOpen && <Modal title="累计费用与运行详情" className="hawk-stream-detail-modal" centered open width={1120}
+      onCancel={() => setBranchCostOpen(false)} footer={<Button onClick={() => setBranchCostOpen(false)}>关闭</Button>}>
+      <section className="hawk-stream-panel" aria-label="执行器成本与运行">
+        <div className="hawk-stream-bento hawk-branch-cost-overview">
+          <div className="hawk-stream-spend">
+            <span>实际累计费用</span><strong>{money(branchRun?.cost ?? 0)}</strong>
+            {branchCostLimit(executor) !== undefined && <span>累计成本上限 {money(branchCostLimit(executor))}</span>}
+            <Button className="hawk-stream-estimate-button" onClick={() => { setBranchCostOpen(false); setLimitCalculatorOpen(true); }}>投入与产量试算</Button>
+          </div>
+          <div className="hawk-stream-output">
+            <span>可交付成品</span>
+            <strong>{terminalTotalIsComparable(executor) ? <>{products.toLocaleString()}<small> {executor.flows[topology.terminals[0]]?.product?.unit ?? '份'}</small></> : '按分支查看'}</strong>
+            {terminalTotalIsComparable(executor) && <span>实际单份成本 {products ? `¥ ${((branchRun?.cost ?? 0) / products / 100).toFixed(4)}` : '—'}</span>}
+          </div>
+        </div>
+        <div className="hawk-stream-table-heading"><h3>生产环节</h3></div>
+        <Table size="small" pagination={false} scroll={{ x: 930 }}
+          dataSource={workflowDisplayOrder(topology).map(index => {
+            const batch = batches[index];
+            const stage = branchRun?.stages[index];
+            let depth = 0;
+            for (let parent = topology.parents[index]; parent !== undefined && depth < batches.length; parent = topology.parents[parent]) depth++;
+            return { key: index, name: batch?.name ?? executor.flows[index].name, status: batch?.status ?? '初始化',
+              depth, processed: stage?.processed ?? 0, failed: batch?.failed ?? 0, outputs: batch?.success ?? 0,
+              pending: stage?.pendingRoutes?.length ?? 0, cost: stage?.cost ?? 0 };
+          })}
+          columns={[
+            { title: '生产环节', width: 280, render: (_, row) => <div className="hawk-branch-cost-stage" style={{ paddingInlineStart: Math.min(5, row.depth) * 20 }}>
+              {row.depth > 0 && <BranchesOutlined aria-hidden="true" />}
+              <div><strong>{row.name}</strong>{row.pending > 0 && <small>分流未处理 {row.pending.toLocaleString()} 条</small>}</div>
+              <Tag color={row.status === '已暂停' ? 'orange' : row.status === '运行中' ? 'blue' : row.status === '已完成' ? 'green' : undefined}>{row.status}</Tag>
+            </div> },
+            { title: '已处理输入', dataIndex: 'processed', align: 'right', render: (value: number) => value.toLocaleString() },
+            { title: '失败量', dataIndex: 'failed', align: 'right', render: (value: number) => value.toLocaleString() },
+            { title: '通过率', key: 'yield', align: 'right', render: (_, row) => row.processed ? `${(row.outputs / row.processed * 100).toFixed(1)}%` : '—' },
+            { title: '成功产物', dataIndex: 'outputs', align: 'right', render: (value: number) => value.toLocaleString() },
+            { title: '环节费用', dataIndex: 'cost', align: 'right', render: money },
+          ]} />
+        {branchRun?.stages.some(stage => stage.pendingRoutes?.length) && <Typography.Text type="secondary">上游成功产物包含分流未处理记录。可交付成品只统计下游终点。</Typography.Text>}
+        <div className="hawk-branch-settings">
         {topology.terminals.map(i => {
           const stage = branchRun?.stages[i];
           return <div className="hawk-branch-product" key={i}><span>{executor.flows[i].name} · 每份成功成品成本</span><strong>{money(stage?.products ? stage.cost / stage.products : undefined)}</strong></div>;
@@ -349,15 +378,11 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
             <p>修改前 {formatLimits(change.previous, executor)}</p><p>修改后 {formatLimits(change.next, executor)}</p>
           </div>)}
         </details>}
-      </div>
+        </div>
+      </section>
     </Modal>}
     {relaySource && <ExecutorRelay from={relaySource} executor={executor} flows={effective.flows} links={workflowLinks(executor)}
       onClose={() => setRelaySource(undefined)}
-      onRetryRoute={runtime?.state === 'running' && !draining ? async (row, cleanedValue) => {
-        const result = retryPendingRoute(readWorkspace(), id, relaySource, row, cleanedValue);
-        if (!await writeWorkspace(result.workspace)) throw new Error('本地保存失败');
-        return result.routed;
-      } : undefined}
       onSave={runtime?.started || executor.source === 'canvas' ? undefined : async links => {
         const current = readWorkspace();
         const latest = current.executors.find(item => item.id === executor.id);

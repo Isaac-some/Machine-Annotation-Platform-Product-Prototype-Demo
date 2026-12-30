@@ -22,8 +22,7 @@ import { MAAS_EXAMPLE, MAAS_KEY_LIMIT_ISSUE, MAAS_PRICE_LABEL, MAAS_PROJECT_BATC
 import { saveBatchFile } from '../data/batch-artifacts';
 import { serializeCsv } from '../data/delivery';
 import { MaasStreamCost } from './maas-stream-cost';
-import { incomingMapping } from './node-input-mapping';
-import { mappingIssue, withBatchOutputs } from '../data/executor-topology';
+import type { PendingRoute } from '../data/executor-branch-run';
 
 const FIELD_OPTIONS = ["dir", "tos_path", "ext", "rowkey"];
 const DEFAULT_CONFIG: BatchSystemConfig = {
@@ -184,9 +183,7 @@ export interface BatchExecutionContext {
   inputEditable: boolean;
   runtimeDetails?: ReactNode;
   batchControl?: ReactNode;
-  pendingRoutes?: { count: number; onOpen: () => void };
-  mappingRequested?: boolean;
-  onMappingClosed?: () => void;
+  pendingRoutes?: { records: PendingRoute[]; targetName: (index: number) => string };
 }
 
 /** Shared by the project batch route and the executor workbench. */
@@ -212,33 +209,9 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const [configNodeSeq, setConfigNodeSeq] = useState<number>();
   const workspace = useWorkspace();
   const owner = workspace.executors.find(item => item.id === batch.executorId);
-  const mapping = incomingMapping(owner && withBatchOutputs(owner, workspace.batches), batchId);
   const boundary = owner?.source === 'canvas' && !!owner.links && !batch.nodes.length;
-  const [mappingOpen, setMappingOpen] = useState(false);
-  const showMapping = Boolean(mapping && (mappingOpen || execution?.mappingRequested));
-  // Map the output of the preceding workflow exactly once, at this batch's input node.
-  const entryNode: BatchNode = batch.nodes[0] ?? { seq: 0, name: batch.name + ' · 输入', cost: '—', status: '待处理' };
-  const configNode = showMapping ? entryNode : batch.nodes.find(node => node.seq === configNodeSeq);
-  const closeNode = () => { setConfigNodeSeq(undefined); setMappingOpen(false); execution?.onMappingClosed?.(); };
-  const saveMapping = async (values: Record<string, string>, speed?: NodeSpeedConfig) => {
-    const current = readWorkspace();
-    const executor = current.executors.find(item => item.id === batch.executorId);
-    const latest = incomingMapping(executor, batchId);
-    if (!executor || !latest || latest.locked || latest.target.id !== mapping?.target.id) {
-      msg.error('当前批次已锁定或发生变化，请重新打开节点配置。');
-      return false;
-    }
-    const updated = { ...executor, fieldMappings: { ...executor.fieldMappings, [latest.target.id]: values } };
-    const issue = mappingIssue({ ...withBatchOutputs(updated, current.batches), links: executor.links?.filter(edge => edge.to === latest.target.id) });
-    if (issue) { msg.error(issue); return false; }
-    const saved = await writeWorkspace({
-      ...current, executors: current.executors.map(item => item.id === executor.id ? updated : item),
-      batches: speed ? current.batches.map(item => item.id === batchId ? { ...item,
-        nodeSpeedSettings: { ...item.nodeSpeedSettings, [entryNode.seq]: speed } } : item) : current.batches,
-    });
-    if (saved) msg.success('节点配置已保存'); else msg.error('保存失败，请重试。');
-    return saved;
-  };
+  const configNode = batch.nodes.find(node => node.seq === configNodeSeq);
+  const closeNode = () => setConfigNodeSeq(undefined);
   const [longDemoSettings, setLongDemoSettings] = useState<Record<number, NodeSpeedConfig>>();
   const throughputDemo = query.get('example') === 'throughput';
   const longThroughputDemo = throughputDemo && query.get('nodes') === '20' && batch.nodes.length >= 4;
@@ -251,6 +224,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
       (!query.has('batchId') || Number(query.get('batchId')) === batch.id))
   );
   const [failureRecordsOpen, setFailureRecordsOpen] = useState(false);
+  const [pendingPreviewOpen, setPendingPreviewOpen] = useState(query.get('panel') === 'unprocessed');
   const [configForm] = Form.useForm<BatchSystemConfig>();
   const [costTarget, setCostTarget] = useState<"batch" | number>("batch");
   const initialCostOpen = query.get('panel') === 'cost' && Boolean(maasDemo || execution?.maasTimeQuery);
@@ -367,9 +341,24 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
   const exceptionGroups = [
     { label: '失败', count: batch.failed, file: failureFile },
     { label: '被过滤', count: batch.filtered, file: batch.demoArtifactFiles?.filtered },
-    { label: '未处理', count: unprocessed },
   ];
   const pendingRoutes = execution?.pendingRoutes;
+  const pendingCount = pendingRoutes?.records.length ?? 0;
+  const pendingCid = `CID://demo/batch-${batchId}/routing-unprocessed`;
+  const pendingFilename = `batch-${batchId}-routing-unprocessed.csv`;
+  const pendingFields = [...new Set(pendingRoutes?.records.flatMap(record => Object.keys(record.fields)))]
+    .filter(field => field !== 'source_rowkey');
+  const pendingColumns = ['rowkey', '分流原因', '目标批次', ...pendingFields];
+  const pendingRows = pendingRoutes?.records.map(record => [
+    record.fields.source_rowkey ?? record.row,
+    record.blockedChild === undefined ? '未命中' : '分支失效',
+    record.blockedChild === undefined ? '' : pendingRoutes.targetName(record.blockedChild),
+    ...pendingFields.map(field => record.fields[field] ?? ''),
+  ]) ?? [];
+  const downloadPending = () => {
+    if (!pendingRows.length) return;
+    saveBatchFile(pendingFilename, new Blob([serializeCsv([pendingColumns, ...pendingRows])], { type: 'text/csv;charset=utf-8' }));
+  };
   const exportSnapshot = () => {
     const snapshot = {
       localPrototype: true,
@@ -477,7 +466,6 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <div className="hawk-batch-heading">批次详情<span style={{ color: pill.color, background: pill.bg }}>{batch.status}</span></div>
         <Space size={10} wrap>
           <Select aria-label="通知强度" value={batch.notice} open={noticeOpen} onOpenChange={setNoticeOpen} prefix="通知强度:" style={{ width: 190 }} onChange={notice => { setNoticeOpen(false); if (updateBatch({ notice })) msg.success("通知强度已应用于本次演示"); }} popupRender={menu => <>{menu}<Divider style={{ margin: '4px 0' }} /><Button type="text" block onClick={() => { setNoticeOpen(false); setAlarmOpen(true); }}>梯度告警</Button></>} classNames={{ popup: { root: "hawk-notice-menu" } }} options={["飞书消息", "飞书加急", "短信加急", "电话加急"].map(value => ({ value, label: value }))} />
-          {mapping && <Button onClick={() => { setThroughputOpen(false); setMappingOpen(true); }}>字段映射</Button>}
           <Button onClick={() => { setDraftFields([...(batch.outputFields ?? [])]); setFieldsOpen(true); }}>输出字段</Button>
           <Button onClick={() => { configForm.setFieldsValue({ ...DEFAULT_CONFIG, ...batch.systemConfig, redis: { ...DEFAULT_CONFIG.redis, ...batch.systemConfig?.redis } }); setConfigOpen(true); }}>配 置</Button>
         </Space>
@@ -494,7 +482,6 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <div className="hawk-batch-progress-links">
           <div className="hawk-batch-progress">{[[batch.success, "#52c41a"], [batch.filtered, "#faad14"], [batch.failed, "#ff4d4f"]].map(([value, color]) => <span key={color} style={{ background: color as string, width: batch.total > 0 ? Math.max(0, Number(value)) / batch.total * 100 + "%" : "0%" }} />)}</div>
           <Space size={14} className="hawk-batch-progress-tools">
-            {execution?.pendingRoutes && <Button type="link" onClick={execution.pendingRoutes.onOpen}>分流未处理 {execution.pendingRoutes.count} 条</Button>}
             <Button type="link" onClick={() => setFailureDetailsOpen(true)} disabled={batch.failed <= 0 && !batch.batchIssues?.length && !batch.failureDetails?.length}>失败详情</Button>
             <Button type="link" onClick={exportSnapshot}>快照导出</Button>
             {!maasDemo && deliveryDemo && <DeliveryControls batchId={batchId} />}
@@ -526,8 +513,7 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
         <section className="hawk-batch-boundary">
           <span>{batch.inputFromBatchId ? '分支交付' : '输入分流'}</span>
           <strong>{batch.name}</strong>
-          {mapping ? <Button size="small" onClick={() => setMappingOpen(true)}>查看输入节点配置</Button> :
-            <span>按中继条件派发到下游批次</span>}
+          <span>按中继条件派发到下游批次</span>
         </section>
       </div> : !batch.nodes.length && <div className="hawk-batch-graph-empty">此发布版本仅保留摘要，暂无节点快照</div>}
       <div className="hawk-batch-scene" style={{ width: graphWidth, height: graphHeight, transform: "translate(" + offset.x + "px," + offset.y + "px) scale(" + scale + ")" }}>
@@ -564,25 +550,39 @@ export function BatchDetailPanel({ batch, projectName, onUpdate, breadcrumb, exe
             {file && <Button aria-label={`下载${label}文件`} type="link" onClick={() =>
               saveBatchFile(file.name, new Blob([file.text], { type: 'text/csv;charset=utf-8' }))}>下载</Button>}
           </div>)}
-          {(failureDetails.length > 0 || Boolean(batch.batchIssues?.length)) && <Button type="link" onClick={() => {
-            setFailureRecordsOpen(false);
-            setFailureDetailsOpen(true);
-          }}>查看失败详情</Button>}
-          {pendingRoutes && <Button type="link" onClick={() => {
-            setFailureRecordsOpen(false);
-            pendingRoutes.onOpen();
-          }}>查看分流未处理（{pendingRoutes.count} 条）</Button>}
+          <div>
+            <span>未处理</span><Typography.Text>{pendingCount ? `${n(pendingCount)} 条` : unprocessed === undefined ? '数量待确认' : `${n(unprocessed)} 条`}</Typography.Text>
+            {!!pendingCount && <>
+              <Button type="link" onClick={() => { setFailureRecordsOpen(false); setPendingPreviewOpen(true); }}>在线预览</Button>
+              <Button type="link" onClick={downloadPending}>下载 CSV</Button>
+            </>}
+          </div>
         </div>}
       </section>
     </div>
+    {pendingPreviewOpen && !!pendingCount && <Modal open title="未处理 · 分流记录" width={940}
+      onCancel={() => { setPendingPreviewOpen(false); dismissLinkedPanel('unprocessed'); }} footer={<Space wrap>
+        <Button type="primary" onClick={downloadPending} disabled={!pendingCount}>下载 CSV</Button>
+      </Space>}>
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Typography.Text>批次 {batchId} · {n(pendingCount)} 条分流未处理</Typography.Text>
+        <Space wrap>
+          <Typography.Text code>{pendingCid}</Typography.Text>
+          <Button size="small" onClick={() => copy(pendingCid)}>复制 CID</Button>
+        </Space>
+        <Typography.Text type="secondary">这些记录已在上游处理成功，等待分流，不计入失败或下游成品。</Typography.Text>
+        <Table size="small" scroll={{ x: 'max-content' }} pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          columns={pendingColumns.map((title, index) => ({ title, render: (_: unknown, record: { cells: (string | number)[] }) => record.cells[index] === '' ? '—' : record.cells[index] }))}
+          dataSource={pendingRows.map((cells, index) => ({ key: pendingRoutes!.records[index].row, cells }))} />
+      </Space>
+    </Modal>}
     {!maasDemo && !deliveryDemo && linkedExportRecord && <DeliveryControls batchId={batchId} showActions={false} />}
     {!maasDemo && <BatchDeliveryStatus batchId={batch.id} />}
     {throughputOpen && <NodeThroughputDrawer
       batch={longThroughputDemo ? { ...batch, nodeSpeedSettings } : batch}
       demo={throughputDemo} longDemo={longThroughputDemo} overview={execution?.runtimeDetails}
       onSave={saveNodeSpeedSettings} onClose={() => { setThroughputOpen(false); dismissLinkedPanel('throughput'); }} />}
-    {configNode && <BatchNodeConfigDrawer key={configNode.seq + ':' + showMapping} node={configNode}
-      mapping={configNode.seq === entryNode.seq ? mapping : undefined} openAdvanced={showMapping} onMap={saveMapping}
+    {configNode && <BatchNodeConfigDrawer key={configNode.seq} node={configNode}
       settings={nodeSpeedSettings?.[configNode.seq]} demo={throughputDemo}
       editable={throughputDemo || Boolean(nodeSpeedSettings)}
       onSave={settings => saveNodeSpeedSettings({ ...nodeSpeedSettings, [configNode.seq]: settings })}

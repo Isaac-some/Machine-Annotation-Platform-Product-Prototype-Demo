@@ -9,7 +9,7 @@ import { matchesRoute, type RelayRule } from '../../../../../openhandle/app/lib/
 import { numberField } from '../../../../../openhandle/app/lib/relay-ports';
 
 type Input = { row: number; fields?: ResultRecord['values'] };
-type PendingRoute = { row: number; fields: ResultRecord['values']; blockedChild?: number };
+export type PendingRoute = { row: number; fields: ResultRecord['values']; blockedChild?: number };
 type Stage = {
   pending: Input[];
   dispatched: Input[];
@@ -101,7 +101,7 @@ export function applyBranchAction(workspace: LocalWorkspace, id: string, action:
   const batches = batchesFor(next, executor);
   if (action === 'start') {
     const effective = withBatchOutputs(executor, batches);
-    const issue = relayIssue(effective) ?? mappingIssue(effective);
+    const issue = relayIssue(effective) ?? mappingIssue(effective, true);
     if (issue) throw new Error(issue);
     executor.branchRun = { routing: 'rules', admitted: 0, cost: 0, events: [], stages: executor.flows.map(() => ({ pending: [], dispatched: [], received: 0, processed: 0, products: 0, cost: 0, unmatched: 0 })) };
     runtime.started = true;
@@ -145,7 +145,8 @@ function stepSize(executor: LocalExecutor) {
 // Synthetic upstream output is independent of the chosen conditions. Reversing
 // the conditions must route the very same records to different destinations.
 function simulatedOutput(executor: LocalExecutor, index: number, batch: BatchRow, { row, fields }: Input): ResultRecord['values'] {
-  const code = executor.phase3Demo === 'total' ? Number((row - 1) % 25 >= 4) : (row - 1) % 2;
+  const code = executor.phase3Demo === 'total' ? Number((row - 1) % 25 >= 4)
+    : executor.phase3Demo === 'unmatched' && row % 4 === 0 ? 2 : (row - 1) % 2;
   const extension = ['csv', 'pdf', 'txt', 'epub'][(row - 1) % 4];
   const output = (key: string) => {
     if (fields && Object.hasOwn(fields, key)) return fields[key];
@@ -373,7 +374,7 @@ export function tickBranchRun(workspace: LocalWorkspace, id: string, elapsed: nu
   } else if (run.admitted >= rootCount &&
     run.stages.some(stage => stage.pendingRoutes?.length) &&
     run.stages.every(stage => stage.paused || stage.targetReached || (!stage.pending.length && !stage.dispatched.length))) {
-    runtime.reason = '仍有分流未处理记录，可在上游批次清洗后重新分流';
+    runtime.reason = '仍有分流未处理记录，可在上游批次底部下载 CSV';
   } else {
     runtime.reason = undefined;
   }

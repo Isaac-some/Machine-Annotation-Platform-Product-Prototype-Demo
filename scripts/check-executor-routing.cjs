@@ -76,33 +76,22 @@ async function verifyInputs(page) {
   await page.keyboard.press('Escape');
 }
 
-async function verifyMapping(page) {
+async function verifyBranchBatches(page) {
   await page.goto(base + 'executor/?example=phase3&id=phase3-branch');
   const select = byButton(page,/查看第2步/);
   await select.click();
   await page.mouse.move(750,180);
   const node = byButton(page,'查看节点配置：视频切片');
-  await capture(page,'05-下游批次', [[select,'8 选择接收批次','right'],[node,'9 输入节点'],[byButton(page,'字段映射'),'10 直达映射','below']]);
+  assert.equal(await byButton(page,'字段映射').count(), 0);
+  await capture(page,'05-下游批次', [[select,'选择接收批次','right'],[node,'查看节点配置']]);
   await node.click();
   await page.getByRole('tab',{name:'高级配置'}).click();
-  const mapping = page.locator('.hawk-node-mapping');
-  await mapping.waitFor();
-  await capture(page,'06-字段映射',[[mapping,'11 选择上游输出','left']]);
-  const field = mapping.getByRole('combobox');
-  await mapping.locator('.ant-select-selector').click();
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'file_name'}).click();
-  await byButton(page,'保存配置').click();
-  await mapping.waitFor({state:'hidden'});
-  await byButton(page,'字段映射').click();
-  await mapping.getByText('file_name · String',{exact:true}).waitFor();
+  assert.equal(await page.locator('.hawk-node-mapping').count(),0);
   await page.keyboard.press('Escape');
   await byButton(page,'一键运行').click();
   await byButton(page,'确认一键运行').click();
   await byButton(page,'暂停运行').waitFor();
   await byButton(page,/查看第2步/).click();
-  await byButton(page,'字段映射').click();
-  assert.ok(await field.isDisabled());
-  await page.keyboard.press('Escape');
   await page.mouse.move(740,175);
   await page.locator('.hawk-batch-heading').getByText('已暂停', {exact:true}).waitFor({timeout:30000});
   await capture(page,'07-批次进度',[[page.locator('.hawk-executor-queue-body ol'),'12 各批次独立计数','below'],[page.locator('.hawk-batch-heading'),'13 查看选中批次的状态','right']]);
@@ -179,9 +168,10 @@ async function verifyCanvas(page) {
   await page.locator('.hawk-branch-relay').click();
   const rules = page.locator('.hawk-relay-body');
   await rules.getByText('未命中 3 条',{exact:true}).waitFor();
-  await rules.getByText('分流未处理 3 条',{exact:true}).waitFor();
+  assert.equal(await rules.getByLabel('选择未处理记录').count(), 0);
   assert.equal(await rules.getByText('流入 3 条',{exact:true}).count(),3);
-  await capture(page,'13-分流核对',[[rules.locator('.hawk-relay-unmatched'),'20 未命中样例','right']]);
+  assert.equal(await rules.getByText('样例：', { exact: false }).count(), 0);
+  await capture(page,'13-分流核对',[[rules.locator('.hawk-relay-unmatched'),'未命中数量','right']]);
 }
 
 (async () => {
@@ -192,7 +182,7 @@ async function verifyCanvas(page) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(10000);
-    for (const test of [verifyInputs, verifyMapping, verifyCanvas, verifyRepeatNotification]) {
+    for (const test of [verifyInputs, verifyBranchBatches, verifyCanvas, verifyRepeatNotification]) {
       await test(page);
       console.log(test.name, 'passed');
     }

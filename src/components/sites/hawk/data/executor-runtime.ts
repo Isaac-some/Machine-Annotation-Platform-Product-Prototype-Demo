@@ -125,7 +125,7 @@ export function canExecutorAction(workspace: LocalWorkspace, executor: LocalExec
   if (!runtime) return false;
   if (action === 'start' && executor.links) {
     const effective = withBatchOutputs(executor, workspace.batches);
-    if (topologyIssue(executor.flows, executor.links) || relayIssue(effective) || mappingIssue(effective)) return false;
+    if (topologyIssue(executor.flows, executor.links) || relayIssue(effective) || mappingIssue(effective, true)) return false;
   }
   const batches = executorBatches(workspace, executor);
   if (executor.links) {

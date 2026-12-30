@@ -14,14 +14,13 @@ export function conditionLabel(rule: RelayRule) {
   return rule.field + (rule.mode === 'suffix' ? ' 后缀为 .' : ' = ') + normalizeRouteValue(rule.mode, rule.value);
 }
 
-export function ExecutorRelay({ from, flows, links, executor, onClose, onSave, onRetryRoute }: {
+export function ExecutorRelay({ from, flows, links, executor, onClose, onSave }: {
   from: string;
   flows: PipelineDraft[];
   links: WorkflowLink[];
   executor?: LocalExecutor;
   onClose: () => void;
   onSave?: (next: WorkflowLink[]) => void | Promise<void>;
-  onRetryRoute?: (row: number, cleanedValue?: string) => Promise<boolean>;
 }) {
   const source = flows.find(flow => flow.id === from)!;
   const routes = links.filter(link => link.from === from);
@@ -37,13 +36,7 @@ export function ExecutorRelay({ from, flows, links, executor, onClose, onSave, o
   const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [selectedRow, setSelectedRow] = useState<number>();
-  const [cleanedValue, setCleanedValue] = useState<string>();
-  const [retrying, setRetrying] = useState(false);
-  const [retryMessage, setRetryMessage] = useState('');
   const stage = executor?.branchRun?.stages[flows.indexOf(source)];
-  const pending = stage?.pendingRoutes ?? [];
-  const selected = pending.find(record => record.row === selectedRow);
   const type = source.outputDefinitions?.find(item => item.name === field)?.type;
   const title = saved?.sourceLabel && saved.sourceLabel !== source.name ? source.name + ' · ' + saved.sourceLabel : source.name;
   const target = (to: string) => flows.find(f => f.id === to)?.name ?? '目标已失效';
@@ -66,17 +59,6 @@ export function ExecutorRelay({ from, flows, links, executor, onClose, onSave, o
     try { await onSave(updated); onClose(); }
     catch (e) { setSaveError(e instanceof Error ? e.message : '保存失败，请重试'); }
     finally { setSaving(false); }
-  };
-  const retry = async () => {
-    if (!selected || !onRetryRoute) return;
-    setRetrying(true);
-    try {
-      const routed = await onRetryRoute(selected.row, cleanedValue);
-      setRetryMessage(routed ? '已重新分流' : '暂时无法分流，记录仍在未处理列表。');
-      if (routed) { setSelectedRow(undefined); setCleanedValue(undefined); }
-    } catch (e) {
-      setRetryMessage(e instanceof Error ? e.message : '重新分流失败');
-    } finally { setRetrying(false); }
   };
   const directLink = routes.length === 1 && !saved && !onSave;
   const historical = !saved && !onSave && !directLink;
@@ -109,8 +91,7 @@ export function ExecutorRelay({ from, flows, links, executor, onClose, onSave, o
           })}
         </div>
         <p>每条数据按首个命中的条件确定去向。空值、未命中或目标批次暂停时，记录进入分流未处理。</p>
-        {stage && <div className="hawk-relay-unmatched"><b>未命中 {stage.unmatched ?? 0} 条</b>
-          {!!stage.unmatchedSamples?.length && <span>样例：{stage.unmatchedSamples.map(item => '第 ' + item.row + ' 条（' + (item.value || item.value === 0 ? item.value : '空值') + '）').join('、')}</span>}</div>}
+        {stage && <div className="hawk-relay-unmatched"><b>未命中 {stage.unmatched ?? 0} 条</b></div>}
         {(issue || saveError) && <Alert showIcon type="warning" message={saveError || issue} />}
         <div className="hawk-relay-preview">
           <label>路由预览<Input aria-label="样本字段值" placeholder={mode === 'suffix' ? '例如 样本.pdf' : '输入样本值'} value={sample}
@@ -119,23 +100,6 @@ export function ExecutorRelay({ from, flows, links, executor, onClose, onSave, o
         </div>
         {preview && !issue && <div role="status">{matchBlocked ? '分支失效 · 未处理' : match ? '命中 → ' + target(match.to) : '未命中 · 未处理'}</div>}
       </>}
-      {(pending.length > 0 || retryMessage) && <section className="hawk-relay-pending" aria-label="分流未处理">
-        <strong>分流未处理 {pending.length} 条</strong>
-        {pending.length > 0 && <>
-          <label>选择未处理记录<Select aria-label="选择未处理记录" value={selectedRow}
-            options={pending.map(record => ({
-              value: record.row,
-              label: (record.fields.source_rowkey ?? record.row) + ' · ' + (record.blockedChild === undefined ? '未命中' : target(flows[record.blockedChild].id) + ' · 分支失效'),
-            }))}
-            onChange={row => { setSelectedRow(row); setCleanedValue(undefined); setRetryMessage(''); }} /></label>
-          {selected && <>
-            {saved && <label>清洗后的 {saved.field}<Input value={cleanedValue ?? String(selected.fields[saved.field] ?? '')}
-              onChange={event => setCleanedValue(event.target.value)} /></label>}
-            <Button disabled={!onRetryRoute} loading={retrying} onClick={retry}>重新分流</Button>
-          </>}
-        </>}
-        {retryMessage && <span role="status">{retryMessage}</span>}
-      </section>}
     </div>
   </Modal>;
 }
