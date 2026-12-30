@@ -41,6 +41,7 @@ export function ExecutorConfiguration({ executor, initialSection, summary, onCan
   const executionRef = useRef<HTMLElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [inputOpen, setInputOpen] = useState(true);
+  const [confirmStreaming, setConfirmStreaming] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -56,12 +57,9 @@ export function ExecutorConfiguration({ executor, initialSection, summary, onCan
   const readOnly = finished || (locked && !limitsEditable && !executor.links);
   const onChange = (change: Partial<ConfigurationDraft>, draft: ConfigurationDraft) => {
     if (locked) return;
-    if (change.runMode === 'stream') {
-      // Keep drafts in distinct fields. Switching modes never relabels a CSV as a CID.
-      setInputOpen(true);
-      form.setFieldsValue({ method: 'cid' });
-      setNotice('');
-      requestAnimationFrame(() => form.scrollToField('cid', { block: 'center', focus: true, behavior: 'instant' }));
+    if (change.runMode === 'stream' && draft.method !== 'cid') {
+      form.setFieldValue('runMode', 'batch');
+      setConfirmStreaming(true);
     } else if (change.method && change.method !== 'cid' && draft.runMode === 'stream') {
       form.setFieldsValue({ runMode: 'batch' });
       setNotice('已切换为整批运行。流式运行仅支持导入圈选 ID。');
@@ -177,7 +175,15 @@ export function ExecutorConfiguration({ executor, initialSection, summary, onCan
       </section>}
   </>;
 
-  return <Modal title={<div className="hawk-settings-heading"><span>执行器配置</span>
+  const switchToStreaming = () => {
+    form.setFieldsValue({ method: 'cid', runMode: 'stream' });
+    setInputOpen(true);
+    setNotice('');
+    setConfirmStreaming(false);
+    requestAnimationFrame(() => form.scrollToField('cid', { block: 'center', focus: true, behavior: 'instant' }));
+  };
+
+  return <><Modal title={<div className="hawk-settings-heading"><span>执行器配置</span>
       {locked && <p>{readOnly ? '当前配置仅供查看。' : '执行已开始，输入和运行方式已锁定。保存配置不会自动继续运行。'}</p>}</div>}
     open centered width={800} className="hawk-settings-modal hawk-executor-configuration"
     afterOpenChange={open => { if (open && initialSection === 'execution') executionRef.current?.scrollIntoView({ block: 'start' }); }}
@@ -197,5 +203,11 @@ export function ExecutorConfiguration({ executor, initialSection, summary, onCan
       {executionPanel}
       {remindersPanel}
     </Form>
-  </Modal>;
+  </Modal>
+    <Modal title="切换到流式运行？" open={confirmStreaming && !locked} centered
+      okText="切换并填写圈选 ID" cancelText="取消" cancelButtonProps={{ autoInsertSpace: false }}
+      onOk={switchToStreaming} onCancel={() => setConfirmStreaming(false)}>
+      流式运行仅支持圈选 ID（CID）。确认后将切换输入方式，当前输入草稿会保留。
+    </Modal>
+  </>;
 }

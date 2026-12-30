@@ -274,11 +274,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
         </section>
         <ExecutorQueue executor={executor} batches={batches} viewed={viewed} onSelect={selectBatch} onRelay={setRelaySource} />
         <footer className="hawk-executor-sidebar-footer">
-          {relayError && <Button type="link" size="small" onClick={() => {
-            const invalid = executor.flows.find(flow => relayIssue({ ...effective, links:executor.links?.filter(link => link.from === flow.id) }));
-            setRelaySource(invalid?.id);
-          }}>配置分支条件</Button>}
-          {executor.runMode !== 'stream' && runtime?.state === 'waiting' && current?.failed > 0 && <Button block onClick={() => runAction('retry')}>重试失败数据（{current.failed} 条）</Button>}<Button aria-label={primaryLabel} block type="primary" size="large" icon={runtime?.state === 'running' ? <PauseOutlined /> : <PlayCircleOutlined />} disabled={Boolean(storageError) || Boolean(runtime?.state === 'waiting' && current?.finish) || !awaitingDemo && !canExplainReachedLimits && !canExecutorAction(workspace, executor, primaryAction)} onClick={() => runAction(primaryAction)}>{primaryLabel}</Button>{(branchMode || executor.runMode === 'stream') && canExecutorAction(workspace, executor, 'end') && <Button block onClick={() => runAction('end')}>结束执行器</Button>}<p>{branchMode ? draining ? `${executor.runMode === 'stream' ? '停止请求已发出' : '已停止派发，正在收尾'}，已派发任务剩余 ${inFlight} 条。` : limitsCleared ? '限制已解除，可手动继续运行。' : runtime?.reason ?? (relayError || mappingError || (!executor.input ? '请先配置本次输入资源。' : runtime?.started ? '各批次按分支条件独立处理。' : '启动后将锁定输入、运行方式和分支规则。')) : awaitingDemo ? '演示数据已准备，点击“开始演示”后才会推进。' : draining ? `已停止新增取入；已取入 ${executor.stream?.admitted ?? 0} 条，在途剩余 ${inFlight} 条。收尾期间费用可能增加，完成后停止。` : executor.runMode === 'stream' && executor.stream?.reason ? executor.stream.reason : executor.runMode === 'stream' ? (runtime?.started ? '达到任一运行上限后全部暂停，未完成队列保留；是否继续由你决定。' : '启动时确认本轮输入，成本、取入上限与成品目标均可选。') : runtime?.state === 'waiting' ? '核对当前结果后，确认结束并接续下一步。' : runtime?.state === 'paused' ? '当前进度已保留，继续后接着处理。' : runtime?.state === 'completed' ? '全部批次已完成本地模拟，结果可按批次查看。' : runtime?.started ? '按本次执行模式判断是否自动接续。' : '先配置本次输入，再按既定顺序一键运行。'}</p></footer>
+          {executor.runMode !== 'stream' && runtime?.state === 'waiting' && current?.failed > 0 && <Button block onClick={() => runAction('retry')}>重试失败数据（{current.failed} 条）</Button>}<Button aria-label={primaryLabel} block type="primary" size="large" icon={runtime?.state === 'running' ? <PauseOutlined /> : <PlayCircleOutlined />} disabled={Boolean(storageError) || Boolean(runtime?.state === 'waiting' && current?.finish) || !awaitingDemo && !canExplainReachedLimits && !canExecutorAction(workspace, executor, primaryAction)} onClick={() => runAction(primaryAction)}>{primaryLabel}</Button>{(branchMode || executor.runMode === 'stream') && canExecutorAction(workspace, executor, 'end') && <Button block onClick={() => runAction('end')}>结束执行器</Button>}<p>{branchMode ? draining ? `${executor.runMode === 'stream' ? '停止请求已发出' : '已停止派发，正在收尾'}，已派发任务剩余 ${inFlight} 条。` : limitsCleared ? '限制已解除，可手动继续运行。' : runtime?.reason ?? ((relayError && '请在手动编排中配置分支条件，再发布并创建执行器。') || mappingError || (!executor.input ? '请先配置本次输入资源。' : runtime?.started ? '各批次按分支条件独立处理。' : '启动后将锁定输入、运行方式和分支规则。')) : awaitingDemo ? '演示数据已准备，点击“开始演示”后才会推进。' : draining ? `已停止新增取入；已取入 ${executor.stream?.admitted ?? 0} 条，在途剩余 ${inFlight} 条。收尾期间费用可能增加，完成后停止。` : executor.runMode === 'stream' && executor.stream?.reason ? executor.stream.reason : executor.runMode === 'stream' ? (runtime?.started ? '达到任一运行上限后全部暂停，未完成队列保留；是否继续由你决定。' : '启动时确认本轮输入，成本、取入上限与成品目标均可选。') : runtime?.state === 'waiting' ? '核对当前结果后，确认结束并接续下一步。' : runtime?.state === 'paused' ? '当前进度已保留，继续后接着处理。' : runtime?.state === 'completed' ? '全部批次已完成本地模拟，结果可按批次查看。' : runtime?.started ? '按本次执行模式判断是否自动接续。' : '先配置本次输入，再按既定顺序一键运行。'}</p></footer>
       </aside>
       <main className="hawk-executor-main" aria-label="执行器批次详情">
         {limitsCleared && <Alert className="hawk-executor-waiting" type="info" showIcon
@@ -382,17 +378,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
       </section>
     </Modal>}
     {relaySource && <ExecutorRelay from={relaySource} executor={executor} flows={effective.flows} links={workflowLinks(executor)}
-      onClose={() => setRelaySource(undefined)}
-      onSave={runtime?.started || executor.source === 'canvas' ? undefined : async links => {
-        const current = readWorkspace();
-        const latest = current.executors.find(item => item.id === executor.id);
-        if (!latest || latest.runtime?.started) throw new Error('运行已启动，分支条件已锁定。');
-        const issue = relayIssue({ ...withBatchOutputs(latest, current.batches), links:links.filter(link => link.from === relaySource) });
-        if (issue) throw new Error(issue);
-        const saved = await writeWorkspace({ ...current, executors:current.executors.map(item => item.id === latest.id ? { ...item, links } : item) });
-        if (!saved) throw new Error('分支条件保存失败，请重试。');
-        msg.success('分支条件已保存');
-      }} />}
+      onClose={() => setRelaySource(undefined)} />}
     {/* If the run finishes mid-edit, show the saved limits in place of the unsaved draft. */}
     {settingsSection && <ExecutorConfiguration key={isExecutionFinished(executor) ? 'history' : 'current'} executor={executor} initialSection={settingsSection} summary={trialSummary}
       onCancel={closeSettings} onSave={async (values, branch) => {

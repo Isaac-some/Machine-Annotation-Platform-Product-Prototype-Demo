@@ -12,7 +12,7 @@ import {
 } from "@ant-design/icons";
 import { publishedFlowId, type PipelineDraft } from "../data/mock-pipelines";
 
-import { incompatibleInput, topologyIssue, workflowDisplayOrder, workflowTopology, workflowLinks, type ExecutorTemplate, type WorkflowLink, type RelayRule } from '../data/executor-topology';
+import { incompatibleInput, relayIssue, topologyIssue, workflowDisplayOrder, workflowTopology, workflowLinks, type ExecutorTemplate, type WorkflowLink, type RelayRule } from '../data/executor-topology';
 import { ExecutorBranchMap } from './executor-branch-map';
 import { ExecutorCreationForm } from './executor-creation-form';
 import { ExecutorTemplateLibrary, type TemplateTab } from './executor-template-library';
@@ -221,6 +221,10 @@ function ExecutorComposerDialog({
         if (!name.trim() || selected.length === 0 || submitted.current) return;
         const issue = topologyIssue(selected, links) ?? incompatibleInput(selected, links);
         if (issue) { setError(issue); return; }
+        if (relayIssue({ flows: selected, links, source: 'selection' })) {
+          setError('请在手动编排中配置分支条件，再发布并创建执行器。');
+          return;
+        }
         const inherited = template?.fieldMappings && Object.fromEntries(links.flatMap(link => {
           const original = template.links?.some(edge => edge.from === link.from && edge.to === link.to);
           return original && template.fieldMappings?.[link.to] ? [[link.to, template.fieldMappings[link.to]]] : [];
@@ -240,7 +244,7 @@ function ExecutorComposerDialog({
       }}
     >
       <Typography.Paragraph type="secondary" style={{ marginBottom: 14 }}>
-        {split ? (isForked ? '画布将生成 ' + parts.length + ' 个批次。分支中继按条件分流，不单独生成批次。' : '当前画布需拆成 ' + parts.length + ' 条工作流。拆分算子会产生多条后续输入，只有通过执行器才能按顺序串联运行。') + (split.purpose === 'trial' ? '本次创建试跑执行器，用于验证完整链路。' : '') + (split.projectName ? '创建后可在「' + split.projectName + '」的' + (split.purpose === 'trial' ? '其他批次' : '执行器') + '页签查看。' : '') : mode === 'library' ? '选择模板并预览执行顺序，确认后在当前项目创建执行器。' : '选择已发布工作流并设置执行顺序或分支，创建后配置本次输入和执行设置。'}
+        {split ? (isForked ? '画布将生成 ' + parts.length + ' 个批次。分支中继按条件分流，不单独生成批次。' : '当前画布需拆成 ' + parts.length + ' 条工作流。拆分算子会产生多条后续输入，只有通过执行器才能按顺序串联运行。') + (split.purpose === 'trial' ? '本次创建试跑执行器，用于验证完整链路。' : '') + (split.projectName ? '创建后可在「' + split.projectName + '」的' + (split.purpose === 'trial' ? '其他批次' : '执行器') + '页签查看。' : '') : mode === 'library' ? '选择模板并预览执行顺序，确认后在当前项目创建执行器。' : '选择已发布工作流并设置执行顺序。新分支条件在手动编排中配置。'}
       </Typography.Paragraph>
       {(error || split?.error) && <Typography.Paragraph type="danger" role="alert">{error || split?.error}</Typography.Paragraph>}
       {split ? <div className="hawk-split-composer">
@@ -319,7 +323,7 @@ function ExecutorComposerDialog({
         />}
       </>}
       {relaySource && <ExecutorRelay from={relaySource} flows={selected} links={links}
-        onClose={() => setRelaySource(undefined)} onSave={setCustomLinks} />}
+        onClose={() => setRelaySource(undefined)} />}
     </Modal>
   );
 }
