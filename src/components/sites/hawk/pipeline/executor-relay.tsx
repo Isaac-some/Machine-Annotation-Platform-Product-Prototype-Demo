@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Alert, Button, Input, Modal, Space, Table, Tag, Typography } from 'antd';
-import { ArrowRightOutlined, BranchesOutlined } from '@ant-design/icons';
+import { Alert, Button, Input, Modal, Space, Tag } from 'antd';
+import { ArrowRightOutlined, BranchesOutlined, CopyOutlined, DownloadOutlined } from '@ant-design/icons';
 import { allocationMode, matchesRoute, nextAllocation, normalizeRouteValue, routeModeLabel } from '../../../../../openhandle/app/lib/route-rules';
 import { portLabel, ruleIssue } from '../../../../../openhandle/app/lib/relay-ports';
 import type { LocalExecutor } from '../data/local-workspace';
@@ -23,14 +23,13 @@ export function conditionLabel(rule: RelayRule) {
 const reasonLabel = (record: PendingRoute) => record.reason === 'quota-exhausted' ? '配额已用完' :
   record.blockedChild === undefined ? '未命中' : '分支失效';
 
-export function ExecutorRelay({ from, flows, links, executor, batches = [], initialPending, onReuse, onClose }: {
+export function ExecutorRelay({ from, flows, links, executor, batches = [], initialPending, onClose }: {
   from: string;
   flows: PipelineDraft[];
   links: WorkflowLink[];
   executor?: LocalExecutor;
   batches?: BatchRow[];
   initialPending?: boolean;
-  onReuse?: (cid: string) => void;
   onClose: () => void;
 }) {
   const sourceIndex = flows.findIndex(flow => flow.id === from);
@@ -57,12 +56,15 @@ export function ExecutorRelay({ from, flows, links, executor, batches = [], init
   const directLink = routes.length === 1 && !saved;
   const issue = !allocation && !source.outputs.includes(field) ? '上游没有可用的判断字段，请检查分支配置。' :
     ruleIssue(routes.flatMap(link => link.relay ? [{ ...link.relay }] : []), source.outputDefinitions?.find(item => item.name === field)?.type);
-  const fields = [...new Set(records.flatMap(record => Object.keys(record.fields)))].filter(name => name !== 'source_rowkey');
-  const columns = ['rowkey', '分流原因', '目标批次', ...fields];
-  const rows = records.map(record => [record.fields.source_rowkey ?? record.row, reasonLabel(record),
-    record.blockedChild === undefined ? '' : flows[record.blockedChild]?.name ?? '', ...fields.map(key => record.fields[key] ?? '')]);
-  const download = () => saveBatchFile(`batch-${sourceBatch.id}-routing-unprocessed.csv`,
-    new Blob([serializeCsv([columns, ...rows])], { type: 'text/csv;charset=utf-8' }));
+  const download = () => {
+    if (!sourceBatch || !records.length) return;
+    const fields = [...new Set(records.flatMap(record => Object.keys(record.fields)))].filter(name => name !== 'source_rowkey');
+    const columns = ['rowkey', '分流原因', '目标批次', ...fields];
+    const rows = records.map(record => [record.fields.source_rowkey ?? record.row, reasonLabel(record),
+      record.blockedChild === undefined ? '' : flows[record.blockedChild]?.name ?? '', ...fields.map(key => record.fields[key] ?? '')]);
+    saveBatchFile(`batch-${sourceBatch.id}-routing-unprocessed.csv`,
+      new Blob([serializeCsv([columns, ...rows])], { type: 'text/csv;charset=utf-8' }));
+  };
   const quantity = Number(sample);
   const previewValid = !allocation || Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 100;
   const previewRoute = () => {
@@ -85,27 +87,23 @@ export function ExecutorRelay({ from, flows, links, executor, batches = [], init
       .concat(blocked ? [`分支失效 ${blocked} 条`] : [], exhausted ? [`配额已用完 · 未处理 ${exhausted} 条`] : []).join(' · '));
   };
   return <Modal open title={<><BranchesOutlined aria-hidden="true" /> {showPending ? '分支中继 · 未处理' : '分支中继'}</>}
-    width={showPending ? 920 : 610} centered onCancel={onClose} className="hawk-relay-dialog"
-    footer={<Space>{showPending && <Button onClick={() => setShowPending(false)}>返回中继</Button>}
+    width={610} centered onCancel={onClose} className="hawk-relay-dialog"
+    footer={<Space>{showPending && <Button onClick={() => { setShowPending(false); setCopyFeedback(''); }}>返回中继</Button>}
       <Button autoInsertSpace={false} onClick={onClose}>关闭</Button></Space>}>
     <div className="hawk-relay-body">
       <div className="hawk-relay-source"><span>上游节点</span><strong>{title}</strong><Tag>只读</Tag></div>
       {showPending ? <>
-        <Space wrap><strong>{records.length} 条未处理</strong>
-          {records.length > 0 && cid && <><Typography.Text code>{cid}</Typography.Text>
-            <Button size="small" onClick={async () => {
-              try { await navigator.clipboard.writeText(cid); setCopyFeedback('已复制 CID'); }
-              catch { setCopyFeedback('复制失败，可选中文字复制'); }
-            }}>复制 CID</Button>
-            <Button size="small" onClick={download}>下载 CSV</Button>
-            {onReuse && <Button size="small" onClick={() => onReuse(cid)}>{executor?.pmcBridge ? '回传项目中枢' : '新建执行器'}</Button>}</>}
-        </Space>
+        <strong>{records.length.toLocaleString('zh-CN')} 条未处理</strong>
+        {records.length > 0 && cid && <div className="hawk-relay-resource">
+          <span>数据资源</span>
+          <span className="hawk-relay-cid">{cid}</span>
+          <Button type="link" size="small" icon={<CopyOutlined />} aria-label="复制 CID" title="复制 CID" onClick={async () => {
+            try { await navigator.clipboard.writeText(cid); setCopyFeedback('已复制 CID'); }
+            catch { setCopyFeedback('复制失败，可选中文字复制'); }
+          }} />
+          <Button type="link" size="small" icon={<DownloadOutlined />} onClick={download}>下载 CSV</Button>
+        </div>}
         {copyFeedback && <span role="status">{copyFeedback}</span>}
-        <p>{executor?.pmcBridge ? '在项目中枢通过上游缓冲带重新提交。' : '在上游以此 CID 新建执行器，重新提交所选流程。'}</p>
-        <Table size="small" locale={{ emptyText: '暂无未处理记录' }} scroll={{ x: 'max-content' }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }} rowKey="row"
-          columns={columns.map((name, i) => ({ title: name, key: name, render: (_, record) => record.cells[i] === '' ? '—' : String(record.cells[i]) }))}
-          dataSource={rows.map((cells, i) => ({ row: records[i].row, cells }))} />
       </> : directLink ? <p>直接流入 {targets[0].name}。</p> : !saved ? <Alert message="当前没有可回看的分支条件。分支条件在手动编排中配置。" showIcon type="info" /> : <>
         <div className="hawk-relay-pair">
           <p>分流方式 <strong>{allocation ? routeModeLabel(mode) : '按字段条件'}</strong></p>

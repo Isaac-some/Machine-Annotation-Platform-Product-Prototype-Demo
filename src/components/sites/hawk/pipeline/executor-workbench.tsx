@@ -130,20 +130,15 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
   const topology = workflowTopology(executor);
   const outputCids = topology.terminals.flatMap(index => branchRun?.stages[index]?.products && batches[index]
     ? [terminalOutputCid(executor.id, batches[index].id)] : []);
-  const returnToPmc = (pendingCid?: string) => {
+  const returnToPmc = () => {
     if (!executor.pmcBridge) return;
     const terminals = topology.terminals.map(index => batches[index]).filter(Boolean);
     window.location.assign(pmcReturnUrl(executor.pmcBridge, {
       executorId: executor.id, batchIds: batches.map(batch => batch.id), status: runtime?.state ?? 'ready',
       completed: terminals.reduce((sum, batch) => sum + batch.success, 0),
       failed: terminals.reduce((sum, batch) => sum + batch.failed, 0),
-      outputCids, pendingCid,
+      outputCids,
     }));
-  };
-  const reusePending = (cid: string) => {
-    if (executor.pmcBridge) returnToPmc(cid);
-    else if (executor.projectId !== undefined) router.push(`/hawk/project/detail/${executor.projectId}?tab=executors&pendingCid=${encodeURIComponent(cid)}`);
-    else router.push('/hawk/pipeline?createExecutor=1');
   };
   const effective = withBatchOutputs(executor, batches);
   const mappingError = branchMode && !runtime?.started ? mappingIssue(effective, true) : undefined;
@@ -339,7 +334,7 @@ export function ExecutorWorkbench({ initialId }: { initialId?: string } = {}) {
       onEstimate={() => { setBranchCostOpen(false); setLimitCalculatorOpen(true); }} />}
     {(relaySource || linkedPending && topology.root >= 0 && topology.children[topology.root].length > 1) && <ExecutorRelay
       from={relaySource ?? executor.flows[topology.root].id} executor={executor} flows={effective.flows}
-      links={workflowLinks(executor)} batches={batches} initialPending={linkedPending} onReuse={reusePending}
+      links={workflowLinks(executor)} batches={batches} initialPending={linkedPending}
       onClose={() => { setRelaySource(undefined); dismissLinkedPanel('unprocessed'); }} />}
     {/* If the run finishes mid-edit, show the saved limits in place of the unsaved draft. */}
     {settingsSection && <ExecutorConfiguration key={isExecutionFinished(executor) ? 'history' : 'current'} executor={executor} initialSection={settingsSection} summary={trialSummary}

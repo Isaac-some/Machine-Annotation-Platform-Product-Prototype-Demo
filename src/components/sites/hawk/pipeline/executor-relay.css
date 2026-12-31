@@ -13,3 +13,7 @@
 .hawk-relay-body [role=status] { color:#155db6 }
 .hawk-relay-pending { display:grid; gap:8px; padding-top:14px; border-top:1px solid #ebeff5 }
 .hawk-relay-pending > button { justify-self:start }
+.hawk-relay-resource { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; border:1px solid #dbe6f7; border-radius:8px }
+.hawk-relay-resource > span:first-child { color:#5e6c80 }
+.hawk-relay-cid, .hawk-relay-resource .ant-btn-link { color:#155db6 }
+.hawk-relay-resource .ant-btn:last-child { margin-left:auto }

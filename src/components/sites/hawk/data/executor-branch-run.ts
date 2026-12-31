@@ -37,7 +37,7 @@ export type BranchRun = {
   events: { id: string; stage: number; title: string; detail: string; at: number; panel: 'throughput' | 'branch-config' }[];
 };
 
-export const relayPendingCid = (batchId: number) => `CID://demo/batch-${batchId}/routing-unprocessed`;
+export const relayPendingCid = (batchId: number) => `CID://${batchId}`;
 export const terminalOutputCid = (id: string, batchId: number) => `CID://demo/phase3/${id}/${batchId}/output`;
 
 const stageCost = [5, 10, 7];
